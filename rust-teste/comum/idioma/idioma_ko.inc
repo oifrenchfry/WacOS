@@ -1439,3 +1439,5 @@
 { L"Onde usar", L"사용 위치" },
 { L"Como no macOS", L"macOS처럼" },
 { L"Em tudo", L"모든 곳" },
+// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
+{ L"Motor|Engine", L"엔진" },

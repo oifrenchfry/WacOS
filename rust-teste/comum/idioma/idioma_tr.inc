@@ -1657,3 +1657,5 @@
 { L"Onde usar", L"Nerede kullanılsın" },
 { L"Como no macOS", L"macOS'teki gibi" },
 { L"Em tudo", L"Her yerde" },
+// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
+{ L"Motor|Engine", L"Motor" },

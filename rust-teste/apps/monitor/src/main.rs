@@ -1493,7 +1493,8 @@ unsafe fn draw_header(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &P
         if sorted && right {
             t.right -= 12.0;
         }
-        let titulo = tr(c.title);
+        // "Motor" também é a seção de Acessibilidade (Motor/Motorik/運動機能…), que sobrescreve a chave simples
+        let titulo = if c.key == K::Engine { tr_pick(c.title, "Engine") } else { tr(c.title) };
         text(rt, br, &titulo, &tf(if right { "headr" } else { "head" }), t, pal.text);
         if sorted {
             br.SetColor(&pal.text2);
