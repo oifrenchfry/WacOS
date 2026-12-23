@@ -1,0 +1,20 @@
+WacOS test build from your own copy (oifrenchfry/WacOS). For your PC only: the license does not allow
+passing builds on.
+
+INSTALL
+1. Right-click the downloaded zip > Extract All. Keep the extracted folder.
+2. Close all WacOS apps.
+3. Double-click INSTALL.cmd. If Windows warns, choose More info > Run anyway.
+   WacOS closes, is replaced, and opens again.
+
+GO BACK
+Close WacOS apps, then double-click GO-BACK.cmd.
+
+GOOD TO KNOW
+- Your current version is copied to %LOCALAPPDATA%\Programs\WacOS-before-fork, and your settings to
+  WacOS-before-fork-settings next to it.
+- Software Update will say it cannot compare versions. That is on purpose: it cannot replace this build
+  by itself. Choosing Update in WacOSSetup would still install the original project's release over it.
+- If you use the experimental Mac sign-in screen (AuthUX), turn it off before installing.
+- A processor test copy of WacOSShell.exe is replaced by this build. Finish that test first.
+  This build does not include the processor fix (pull request 7).
