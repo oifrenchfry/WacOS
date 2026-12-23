@@ -1,5 +1,10 @@
 // Traduções que entraram no main depois do ponto do porte (4d4a898..88055ba), lidas pelo build.rs junto com src/comum
 // textos que ainda apareciam em português (Ajustes, Finder, Time Machine e voz)
+// Terminal: painel dividido e perfis
+{ L"Dividir Painel", L"Split Pane" },
+{ L"Fechar Painel Dividido", L"Close Split Pane" },
+{ L"Perfil", L"Profile" },
+{ L"Básico", L"Basic" },
 // Pré-Visualização: páginas, formulários e senha
 { L"Salvar as alterações no PDF?", L"Save changes to the PDF?" },
 { L"Não foi possível salvar o PDF.", L"The PDF couldn't be saved." },
