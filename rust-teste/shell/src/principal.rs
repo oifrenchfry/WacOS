@@ -2135,6 +2135,7 @@ pub fn janela_cheia(mon: HMONITOR) -> Option<HWND> {
     telas_cheias_lembradas().into_iter().rev().find(|&h| monitor_de(h) == mon.0 as isize && ainda_cheia(h)).map(janela)
 }
 pub(crate) fn check_fullscreen() {
+    let _m = crate::medidor::m("check_fullscreen");
     static VISTO: AtomicIsize = AtomicIsize::new(0);
     unsafe {
         let fg = GetForegroundWindow();
@@ -2166,6 +2167,7 @@ pub(crate) fn check_fullscreen() {
     }
 }
 unsafe extern "system" fn on_win_event(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, _: i32, _: u32, _: u32) {
+    let _m = crate::medidor::m(format!("evento do Windows 0x{ev:04X}"));
     // maximizada por cima da barra/do Dock (issue #24)
     if ev == EVENT_OBJECT_LOCATIONCHANGE && obj == OBJID_WINDOW.0 && !h.0.is_null() && GetAncestor(h, GA_ROOT) == h {
         limites::maximizada(h);
@@ -2181,7 +2183,11 @@ unsafe extern "system" fn on_win_event(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: 
     check_fullscreen();
 }
 fn changed() {
-    apps::refresh();
+    let _m = crate::medidor::m("changed (apps + barra)");
+    {
+        let _m = crate::medidor::m("apps::refresh");
+        apps::refresh();
+    }
     menubar::update();
 }
 
@@ -3627,13 +3633,32 @@ pub fn rodar(args: &[String]) -> i32 {
         preload_apps();
         sentinela::start(g_msg);
         let mut m = MSG::default();
-        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+        loop {
+            // as mensagens enviadas e os ganchos de eventos rodam dentro do GetMessageW
+            let tem = {
+                let _m = crate::medidor::m("dentro do GetMessage (enviadas e ganchos)");
+                GetMessageW(&mut m, None, 0, 0).as_bool()
+            };
+            if !tem {
+                break;
+            }
+            crate::medidor::talvez_gravar();
             mesa::pulse(); // o vigia vê o pulso também com a fila sempre cheia
             sentinela::ULTIMA_MSG.store(m.message, Ordering::Relaxed);
             sentinela::ULTIMA_JANELA.store(m.hwnd.0 as isize, Ordering::Relaxed);
             let _ = TranslateMessage(&m);
             let t0 = crate::anim::now();
-            DispatchMessageW(&m);
+            {
+                let mut c = [0u16; 64];
+                let k = GetClassNameW(m.hwnd, &mut c).max(0) as usize;
+                let _m = crate::medidor::m(format!(
+                    "msg 0x{:04X} (w {}) {}",
+                    m.message,
+                    if m.message == WM_TIMER { m.wParam.0 } else { 0 },
+                    String::from_utf16_lossy(&c[..k])
+                ));
+                DispatchMessageW(&m);
+            }
             // o que segura a thread da interface (os trancos da Ilha e da Central, 18/12): toda mensagem que levou
             // mais de 25 ms, com a janela e o timer, no log (as 60 primeiras e depois uma a cada 20)
             let ms = crate::anim::now() - t0;

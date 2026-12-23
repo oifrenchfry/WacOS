@@ -63,6 +63,7 @@ mod jogo;
 mod jogos;
 mod launchpad;
 mod letra;
+mod medidor;
 mod menubar;
 mod menus;
 mod mesa;

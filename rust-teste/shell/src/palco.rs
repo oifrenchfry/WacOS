@@ -1320,6 +1320,7 @@ fn troca_palco(prox: Vec<String>, mut foco: HWND, ativar: bool) {
 }
 /// refresh
 fn atualiza() {
+    let _m = crate::medidor::m("organizador: atualiza");
     let st = s();
     if !st.on || st.ocupado {
         return;

@@ -3527,6 +3527,7 @@ static DRAG: Global<(i32, isize)> = Global::new((-1, 0));
 /// (índice, barra) do ícone da bandeja apertado com o esquerdo: o clique vai ao app no soltar
 static TRAY_DOWN: Global<(i32, isize)> = Global::new((-1, 0));
 pub fn render_all() {
+    let _m = crate::medidor::m("barra: desenhar");
     let keep = s().cur;
     for b in s().extras.clone() {
         if unsafe { IsWindowVisible(b).as_bool() } {
@@ -3547,6 +3548,7 @@ pub fn bandeja_mudou() {
     }
 }
 fn render_if_changed() {
+    let _m = crate::medidor::m("barra: render_if_changed");
     let st = &s().st;
     let mut sig = format!("{}|{}|{}|{}|{:?}", s().app_name, clock_text(), ui::dark() as i32, s().titles.join(""), barra_cor_fixa());
     // A linha possui timer leve próprio; atualiza o cache aqui só quando o texto mudou.
@@ -3574,6 +3576,11 @@ fn render_if_changed() {
     sig += &format!("|{}-{}", s().vao_e, s().vao_d);
     if sig == s().last_sig {
         return;
+    }
+    for (i, (a, b)) in s().last_sig.split('|').zip(sig.split('|')).enumerate() {
+        if a != b {
+            crate::medidor::evento(format!("barra mudou: campo {i} '{a}' -> '{b}'").chars().take(70).collect());
+        }
     }
     s().last_sig = sig;
     render_all();
@@ -4735,6 +4742,7 @@ fn janela_fantasma(h: HWND) -> bool {
     }
 }
 pub fn update() {
+    let _m = crate::medidor::m("barra: update");
     unsafe {
         // na foto a janela da frente é a mesa (o Finder ativo), sem olhar o PC
         let mut fg = if shell::foto() { HWND::default() } else { GetForegroundWindow() };
