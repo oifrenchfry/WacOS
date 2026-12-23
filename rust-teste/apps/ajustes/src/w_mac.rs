@@ -443,9 +443,9 @@ pub fn tela_bloqueada() -> Page {
             if !wc::confirma("Mudar para todos os usuários?", "Esta opção vale para todas as contas deste computador e precisa de permissão de administrador.") {
                 return;
             }
-            let t = t.trim().replace('\'', "''");
+            let t = comum::ps::aspas(t.trim());
             let titulo = if t.is_empty() { String::new() } else { tr("Mensagem") };
-            wc::admin_ps(&format!("Set-ItemProperty -Path 'HKLM:\\{POL}' -Name legalnoticecaption -Value '{}'; Set-ItemProperty -Path 'HKLM:\\{POL}' -Name legalnoticetext -Value '{t}'", titulo.replace('\'', "''")));
+            wc::admin_ps(&format!("Set-ItemProperty -Path 'HKLM:\\{POL}' -Name legalnoticecaption -Value '{}'; Set-ItemProperty -Path 'HKLM:\\{POL}' -Name legalnoticetext -Value '{t}'", comum::ps::aspas(&titulo)));
         }), &atual);
     }, &msg);
     m.literal_value = tem_msg;

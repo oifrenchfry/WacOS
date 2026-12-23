@@ -1997,7 +1997,6 @@ fn restore() {
     crate::executar::stop();
     crate::paineis::stop();
     progresso::stop();
-    bloqueio::stop();
     // numa queda o trinco da ponte de mídia pode estar preso (ou a queda foi na thread dela): esperar por ela aqui
     // travava o tratador de queda, e a barra do Windows não voltava
     if !CRASHED.load(Ordering::Relaxed) {
@@ -2083,7 +2082,6 @@ pub fn quit(why: &str) {
     }
     pastas::stop();
     limites::stop();
-    bloqueio::fallback(); // saiu com a tela travada: o Windows bloqueia
     restore();
     unsafe { PostQuitMessage(0) };
 }
@@ -2095,7 +2093,6 @@ unsafe extern "system" fn on_crash(ep: *const EXCEPTION_POINTERS) -> i32 {
     let mut name = [0u16; 260];
     GetModuleFileNameW(m, &mut name);
     log!("ERRO 0x{:08X} em {}+0x{:X}", rec.ExceptionCode.0, from_w(&name), at as usize - m.0 as usize);
-    bloqueio::fallback();
     CRASHED.store(true, Ordering::Relaxed);
     restore(); // nunca deixar o usuário sem barra de tarefas
     EXCEPTION_CONTINUE_SEARCH
@@ -3614,7 +3611,7 @@ pub fn rodar(args: &[String]) -> i32 {
                 }
             }
         }
-        if bloqueio::watchdog(args) || mesa::watchdog(args) || mesa::vigia_partida(args) || vigia_teclado(args) {
+        if mesa::watchdog(args) || mesa::vigia_partida(args) || vigia_teclado(args) {
             return 0;
         }
         if relancar_como_admin(args) {
@@ -3647,6 +3644,7 @@ pub fn rodar(args: &[String]) -> i32 {
         anim::REDUCE_MOTION.store(shell::setting("reduzir_movimento", "0") == "1" || liquid::system1_ajuste(), Ordering::Relaxed); // System 1: sem animação
         anim::WORKSPACE_ANIMS.store(shell::setting("animar_espacos", "1").trim() != "0", Ordering::Relaxed);
         migrar::registro();
+        bloqueio::startup_check();
         if shell::setting("finder_volta", "") == "1" {
             // voltando depois de "Desligar o WacOS": as pastas e o Win+E voltam ao Finder (issue #1)
             shell::set_setting("finder_volta", "");
