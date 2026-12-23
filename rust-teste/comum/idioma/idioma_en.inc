@@ -11,7 +11,6 @@
 { L"Neste Dia", L"On This Day" },
 { L"Mostrar Fotos", L"Show Photos" },
 { L"Ainda não há memórias. Elas aparecem quando há fotos de passeios, meses ou anos anteriores.", L"No memories yet. They appear once there are photos from trips, past months or past years." },
-{ L"Em pausa", L"Paused" },
 { L"Lendo os locais das fotos…", L"Reading photo locations…" },
 { L"Nenhuma foto com localização", L"No photos with a location" },
 { L"Fotos deste lugar", L"Photos from this place" },
