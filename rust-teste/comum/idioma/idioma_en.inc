@@ -1,5 +1,18 @@
 // Traduções que entraram no main depois do ponto do porte (4d4a898..88055ba), lidas pelo build.rs junto com src/comum
 // textos que ainda apareciam em português (Ajustes, Finder, Time Machine e voz)
+// Pré-Visualização: páginas, formulários e senha
+{ L"Salvar as alterações no PDF?", L"Save changes to the PDF?" },
+{ L"Não foi possível salvar o PDF.", L"The PDF couldn't be saved." },
+{ L"PDFs com senha podem ser vistos, mas não alterados.", L"Password-protected PDFs can be viewed but not changed." },
+{ L"Não foi possível alterar o PDF.", L"The PDF couldn't be changed." },
+{ L"Girar à Esquerda", L"Rotate Left" },
+{ L"Girar à Direita", L"Rotate Right" },
+{ L"Mover para Cima", L"Move Up" },
+{ L"Mover para Baixo", L"Move Down" },
+{ L"Inserir Páginas de Arquivo…", L"Insert Pages from File…" },
+{ L"Apagar Página", L"Delete Page" },
+{ L"Senha incorreta. Digite de novo e aperte Enter.", L"Wrong password. Type it again and press Enter." },
+{ L"Este PDF tem senha. Digite e aperte Enter.", L"This PDF is password protected. Type the password and press Enter." },
 // Notas: bloqueadas
 { L"Bloqueada", L"Locked" },
 { L"Senha", L"Password" },
