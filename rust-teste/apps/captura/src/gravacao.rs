@@ -115,13 +115,13 @@ pub fn parar() {
     let r = x.g.terminar();
     if !r.ok {
         let _ = std::fs::remove_file(&r.caminho);
-        app2d::message_box(&tr("Não foi possível gravar a tela."), &tr("Captura de Tela"), MB_OK | MB_ICONERROR);
+        app2d::message_box(&tr("Não foi possível gravar a tela."), &tr("Captura de Tela"), MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
         return;
     }
     let p = wz(&r.caminho);
     unsafe { SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, Some(p.as_ptr() as *const c_void), None) };
     if r.sem_som {
-        app2d::message_box(&tr("O vídeo foi salvo, mas o Windows não deixou gravar o som pedido. Verifique o dispositivo de som e o acesso ao microfone."), &tr("Captura de Tela"), MB_OK | MB_ICONINFORMATION);
+        app2d::message_box(&tr("O vídeo foi salvo, mas o Windows não deixou gravar o som pedido. Verifique o dispositivo de som e o acesso ao microfone."), &tr("Captura de Tela"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
     }
     if a().cfg.thumb {
         show_thumb(&Img { w: r.w, h: r.h, px: r.px, alpha: false }, &r.caminho, &x.mon);

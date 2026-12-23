@@ -242,7 +242,7 @@ pub unsafe fn desenhar(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1SolidColo
     stroke_rr(rt, b, r, 9.0, col(pal.text.r, pal.text.g, pal.text.b, 0.14), 1.0);
     let (Ok(fraco), Ok(forte), Ok(branco)) = (rt.CreateSolidColorBrush(&pal.text2, None), rt.CreateSolidColorBrush(&pal.text, None), rt.CreateSolidColorBrush(&col(1.0, 1.0, 1.0, 1.0), None)) else { return };
     let (Ok(fraco), Ok(forte), Ok(branco)) = (fraco.cast::<ID2D1Brush>(), forte.cast::<ID2D1Brush>(), branco.cast::<ID2D1Brush>()) else { return };
-    let tf = s().f.status.clone();
+    let tf = s().f.header_l.clone();
     let tf_nome = s().f.rename.clone();
     text(rt, &tr("Sugeridos"), &tf, rf(r.left + 8.0, r.top + 2.0, r.right - 8.0, r.top + TOPO), &fraco);
     for (k, n) in nomes.iter().enumerate() {
