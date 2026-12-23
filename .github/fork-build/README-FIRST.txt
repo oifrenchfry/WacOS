@@ -10,6 +10,9 @@ INSTALL
 GO BACK
 Close WacOS apps, then double-click GO-BACK.cmd.
 
+The steps are the same whether or not you installed an earlier test build. GO-BACK.cmd always returns
+to the version you had before the first test build.
+
 GOOD TO KNOW
 - Your current version is copied to %LOCALAPPDATA%\Programs\WacOS-before-fork, and your settings to
   WacOS-before-fork-settings next to it.

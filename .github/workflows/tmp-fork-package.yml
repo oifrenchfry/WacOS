@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   package:
@@ -17,7 +18,7 @@ jobs:
           path: kit
       - uses: actions/checkout@v4
         with:
-          ref: 2d1e87fefced04ecd14e8a2bf47b0cbd147e28b5
+          ref: 33e7fc923b81660841c2c0e6763418cec473cd60
           path: src
 
       - name: Rust targets
@@ -46,6 +47,14 @@ jobs:
           Write-Output "::notice::fork-$sha, $count programs, $([math]::Round((Get-ChildItem $pkg -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB"
           exit 0
 
+      # the build handed out earlier, to check that upgrading from it still goes back to the original
+      - uses: actions/download-artifact@v4
+        with:
+          name: WacOS-test-build
+          run-id: 51373503734
+          github-token: ${{ github.token }}
+          path: previous
+
       # install over a pretend older copy while it runs, then go back, and compare every file
       - name: Test install and go back
         shell: powershell
@@ -62,6 +71,12 @@ jobs:
           Start-Process "$dest\bin\WacOSShell.exe" -WorkingDirectory "$dest\bin"
           Start-Sleep 25
           if (-not (Get-Process WacOSShell -ErrorAction SilentlyContinue)) { throw 'the old copy did not start on the runner' }
+
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$env:GITHUB_WORKSPACE\previous\fork-install.ps1"
+          if ($LASTEXITCODE -ne 0) { throw 'install of the earlier build failed' }
+          Start-Sleep 30
+          $was = Get-Content "$dest\bin\versao.txt" -TotalCount 1
+          Write-Output "::notice::earlier build installed first: $was"
 
           & powershell -NoProfile -ExecutionPolicy Bypass -File "$pkg\fork-install.ps1"
           if ($LASTEXITCODE -ne 0) { throw 'install failed' }
