@@ -280,6 +280,12 @@ fn scope_btn_rect(k: i32) -> RectF {
         rf(x + w0 + 6.0, y + 4.0, x + w0 + 6.0 + w1, y + SCOPE_H - 4.0)
     }
 }
+/// "Salvar" a busca como pasta inteligente, à direita da barra de busca
+fn salvar_rect() -> RectF {
+    let (w_, _) = client_dip();
+    let y = s().lay.toolbar_h + tab_bar_h();
+    rf(w_ - 12.0 - 64.0, y + 4.0, w_ - 12.0, y + SCOPE_H - 4.0)
+}
 pub fn trash_empty_rect() -> RectF {
     let (w_, _) = client_dip();
     let y = s().lay.toolbar_h + tab_bar_h() + scope_bar_h();
@@ -332,6 +338,12 @@ pub unsafe fn draw_scope_bar(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1Sol
         b.SetColor(&if on { pal.text } else { pal.text2 });
         text(rt, &labels[k as usize], &tf, rf(r.left + 10.0, r.top, r.right - 8.0, r.bottom), &bb);
     }
+    if !s().search.is_empty() {
+        let r = salvar_rect();
+        fill_rr(rt, b, r, 5.0, if s().dark { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.07) });
+        b.SetColor(&pal.text);
+        text(rt, &tr("Salvar"), &s().f.ql_button.clone(), r, &bb);
+    }
     b.SetColor(&if s().dark { col(0.0, 0.0, 0.0, 0.6) } else { col(0.0, 0.0, 0.0, 0.12) });
     rt.DrawLine(pt(sw, bar.bottom - 0.5), pt(w_, bar.bottom - 0.5), b, 1.0, None);
 }
@@ -342,6 +354,10 @@ pub fn scope_click(p: Ponto) -> bool {
     let y = s().lay.toolbar_h + tab_bar_h();
     if p.x < s().lay.sidebar_w || p.y < y || p.y >= y + SCOPE_H {
         return false;
+    }
+    if inr(&salvar_rect(), p) {
+        crate::inteligentes::pedir_nome();
+        return true;
     }
     for k in 0..2 {
         if inr(&scope_btn_rect(k), p) && k != s().search_scope && (k == 0 || !s().search_home.is_empty()) {
@@ -366,9 +382,30 @@ pub fn go_expand(t: &str) -> String {
     }
     t
 }
+/// o painel do "Ir para a Pasta" também pede o endereço de um servidor e o nome de uma pasta inteligente
+pub const GO_PASTA: u8 = 0;
+pub const GO_SERVIDOR: u8 = 1;
+pub const GO_SALVAR: u8 = 2;
+pub const GO_RENOMEAR: u8 = 3;
+
 pub fn go_refresh() {
     s().go_sugg.clear();
     s().go_sel = 0;
+    if s().go_modo != GO_PASTA {
+        // nada escolhido: o Enter vale o que está escrito
+        s().go_sel = -1;
+        if s().go_modo == GO_SERVIDOR {
+            let t = s().go.string().to_lowercase();
+            let t = t.strip_prefix("smb://").unwrap_or(&t).to_string();
+            for u in crate::rede::recentes() {
+                let smb = crate::rede::como_smb(&u);
+                if s().go_sugg.len() < 6 && smb.to_lowercase()[6..].starts_with(&t) {
+                    s().go_sugg.push(smb);
+                }
+            }
+        }
+        return;
+    }
     let full = go_expand(&s().go.string());
     if full.is_empty() {
         return;
@@ -397,8 +434,29 @@ pub fn go_refresh() {
         s().go_sugg.push(format!("{dir}{name}"));
     }
 }
+fn go_mostrar(modo: u8, texto: &str, selecionar: bool) {
+    s().go_open = true;
+    s().go_modo = modo;
+    s().go.set_text(texto, false);
+    let n = texto.encode_utf16().count() as i32;
+    s().go.select(if selecionar { 0 } else { n }, n);
+    go_refresh();
+    s().caret_on = true;
+    crate::set_timer(crate::T_CARET, 530);
+    crate::invalidate();
+}
+/// "Conectar ao Servidor" (Ctrl+K)
+pub fn servidor_open() {
+    go_mostrar(GO_SERVIDOR, "smb://", false);
+}
+/// o nome de uma pasta inteligente, ao salvar a busca ou ao renomear a `indice`
+pub fn nome_open(modo: u8, indice: usize, nome: &str) {
+    s().go_indice = indice;
+    go_mostrar(modo, nome, true);
+}
 pub fn go_open(on: bool) {
     s().go_open = on;
+    s().go_modo = GO_PASTA;
     if on {
         let mut dir = s().folder.clone();
         if dir.len() > 1 && !dir.ends_with('\\') {
@@ -431,7 +489,42 @@ fn open_terminal_here(dir: &str, cmd: bool) {
         }
     }
 }
+/// vai para um endereço de rede: o servidor mostra os compartilhamentos
+fn conectar(unc: &str) {
+    crate::rede::lembrar(unc);
+    go_open(false);
+    navigate(unc, true, "", false);
+}
 fn go_accept() {
+    let modo = s().go_modo;
+    if modo == GO_SALVAR || modo == GO_RENOMEAR {
+        let (nome, i) = (s().go.string(), s().go_indice);
+        if nome.trim().is_empty() {
+            return;
+        }
+        go_open(false);
+        crate::inteligentes::confirmar(&nome, modo == GO_RENOMEAR, i);
+        return;
+    }
+    if modo == GO_SERVIDOR {
+        let sel = s().go_sel;
+        let t = if sel >= 0 && (sel as usize) < s().go_sugg.len() { s().go_sugg[sel as usize].clone() } else { s().go.string() };
+        match crate::rede::endereco(&t) {
+            Some(u) => conectar(&u),
+            None => unsafe {
+                let _ = MessageBeep(MB_ICONWARNING);
+            },
+        }
+        return;
+    }
+    // smb://… e \\servidor também valem no "Ir para a Pasta"
+    let digitado = s().go.string().trim().to_string();
+    if let Some(u) = crate::rede::para_unc(&digitado) {
+        if digitado.contains("://") || crate::rede::servidor_de(&u).is_some() {
+            conectar(&u);
+            return;
+        }
+    }
     {
         // PR #332: digitar cmd, powershell, pwsh ou wt (como na barra do Explorador) abre o terminal na pasta atual
         let t = s().go.string().trim().to_lowercase();
@@ -545,7 +638,12 @@ pub unsafe fn draw_go_to(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1SolidCo
     let tff = s().f.go_field.clone();
     if s().go.is_empty() {
         b.SetColor(&pal.text2);
-        text(rt, &tr("Digite um caminho"), &tff, fr, &bb);
+        let dica = match s().go_modo {
+            GO_SERVIDOR => "smb://servidor/pasta",
+            GO_SALVAR | GO_RENOMEAR => "Nome",
+            _ => "Digite um caminho",
+        };
+        text(rt, &tr(dica), &tff, fr, &bb);
     }
     if let (Ok(sel), Ok(txt)) = (rt.CreateSolidColorBrush(&col(pal.accent.r, pal.accent.g, pal.accent.b, 0.30), None), rt.CreateSolidColorBrush(&pal.text, None)) {
         let (sb, tb): (ID2D1Brush, ID2D1Brush) = (br(&sel), br(&txt));
@@ -559,11 +657,17 @@ pub unsafe fn draw_go_to(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1SolidCo
     strokes(rt, &bb, &[(pt(xc.x - 3.0, xc.y - 3.0), pt(xc.x + 3.0, xc.y + 3.0)), (pt(xc.x - 3.0, xc.y + 3.0), pt(xc.x + 3.0, xc.y - 3.0))], 1.5);
     b.SetColor(&if dark { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.10) });
     rt.FillRectangle(&rf(r.left, r.top + 34.0, r.right, r.top + 35.0), b);
-    if s().go_sugg.is_empty() {
+    let titulo = match s().go_modo {
+        GO_SERVIDOR => Some("Conectar ao Servidor"),
+        GO_SALVAR => Some("Salvar Pasta Inteligente"),
+        GO_RENOMEAR => Some("Renomear Pasta Inteligente"),
+        _ => None,
+    };
+    if s().go_sugg.is_empty() && titulo.is_none() {
         return;
     }
     b.SetColor(&pal.text2);
-    text(rt, &tr("Ir para:"), &s().f.go_head.clone(), rf(r.left + 18.0, r.top + 46.0, r.right - 18.0, r.top + 66.0), &bb);
+    text(rt, &tr(titulo.unwrap_or("Ir para:")), &s().f.go_head.clone(), rf(r.left + 18.0, r.top + 46.0, r.right - 18.0, r.top + 66.0), &bb);
     let typed = go_expand(&s().go.string());
     let pre_len = typed.rfind('\\').map(|c| typed[c + 1..].chars().count()).unwrap_or(0);
     let (tfr, tfb) = (s().f.go_row.clone(), s().f.go_row_b.clone());
@@ -583,6 +687,11 @@ pub unsafe fn draw_go_to(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1SolidCo
         }
         let mut x = r.left + 18.0;
         let c = if on { col(1.0, 1.0, 1.0, 1.0) } else { pal.text };
+        if s().go_modo == GO_SERVIDOR {
+            b.SetColor(&c);
+            text(rt, p, &tfr, rf(x, y, r.right - 18.0, y + 22.0), &bb);
+            continue;
+        }
         let draw = |t: &str, tf: &IDWriteTextFormat, x: &mut f32| {
             let w16 = w(t);
             if let Ok(lay) = app2d::dw().CreateTextLayout(&w16, tf, 1000.0, 22.0) {

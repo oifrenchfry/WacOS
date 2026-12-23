@@ -171,6 +171,9 @@ fn drives(out: &mut Vec<SideEntry>, title: &str, clouds: &[(String, String, u8)]
     let mut pc_ = side(&tr("Este Computador"), "", 0xE7F4, false);
     pc_.tag = VIEW_COMPUTER;
     out.push(pc_);
+    let mut rede = side(&tr("Rede"), "", 0xE774, false); // o globo
+    rede.tag = VIEW_NETWORK;
+    out.push(rede);
     let mut remotos: Vec<SideEntry> = Vec::new();
     let mask = unsafe { GetLogicalDrives() };
     for d in 0..26u8 {
@@ -274,6 +277,17 @@ pub fn rebuild_sidebar_from_cache() {
                 e.tag = t as i32;
                 out.push(e);
             }
+        }
+    }
+    // as buscas salvas, num título só (nos dois temas)
+    crate::inteligentes::recarregar();
+    let salvas = crate::inteligentes::todas();
+    if !salvas.is_empty() {
+        out.push(side(&tr("Pastas Inteligentes"), "", 0, true));
+        for (i, p) in salvas.iter().enumerate() {
+            let mut e = side(&p.nome, "", 0xE8B7, false);
+            e.salva = i + 1;
+            out.push(e);
         }
     }
     s().side = out;

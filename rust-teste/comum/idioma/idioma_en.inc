@@ -1,5 +1,16 @@
 // Traduções que entraram no main depois do ponto do porte (4d4a898..88055ba), lidas pelo build.rs junto com src/comum
 // textos que ainda apareciam em português (Ajustes, Finder, Time Machine e voz)
+// Finder: rede e pastas inteligentes
+{ L"Rede", L"Network" },
+{ L"Conectar ao Servidor", L"Connect to Server" },
+{ L"Conectar ao Servidor…", L"Connect to Server…" },
+{ L"smb://servidor/pasta", L"smb://server/folder" },
+{ L"Pastas Inteligentes", L"Smart Folders" },
+{ L"Salvar Pasta Inteligente", L"Save Smart Folder" },
+{ L"Renomear Pasta Inteligente", L"Rename Smart Folder" },
+{ L"Nome", L"Name" },
+{ L"Não é possível apagar ou mover um servidor ou uma pasta compartilhada", L"A server or shared folder can’t be deleted or moved" },
+
 // Fotos: álbuns
 { L"Álbum Sem Título", L"Untitled Album" },
 { L"Novo Álbum", L"New Album" },

@@ -911,7 +911,7 @@ pub unsafe fn draw_sidebar(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1Solid
         }
         let row = if tahoe { rf(13.5, y + 1.2, sw - 7.5, y + srh - 1.2) } else { rf(9.5, y + 1.2, sw - 11.0, y + srh - 1.2) };
         let row_r = if tahoe { 8.0 } else { 6.0 };
-        let cur = (!e.path.is_empty() && s().tag_view < 0 && same_path(&e.path, &s().folder)) || (e.tag >= 0 && e.tag == s().tag_view);
+        let cur = (!e.path.is_empty() && s().tag_view < 0 && same_path(&e.path, &s().folder)) || (e.tag >= 0 && e.tag == s().tag_view) || (e.salva > 0 && crate::inteligentes::aberta() == Some(e.salva - 1));
         if leo_side && cur {
             let act = s().win_active;
             let full = rf(0.0, row.top, sw, row.bottom);
@@ -961,6 +961,8 @@ pub unsafe fn draw_sidebar(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1Solid
             let leo_icon = if leo_side {
                 Some(if e.tag == VIEW_COMPUTER {
                     "side computador"
+                } else if e.tag == VIEW_NETWORK {
+                    "side rede"
                 } else if (VIEW_SMART..VIEW_SMART + 6).contains(&e.tag) {
                     if e.tag < VIEW_SMART + 3 {
                         "side recentes"
