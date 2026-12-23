@@ -18,6 +18,33 @@ pub fn abrir(caminho: &std::path::Path) -> Result<Document, Erro> {
     Ok(d)
 }
 
+pub enum Cifra {
+    /// o PDF decifrado, pronto para mostrar
+    Aberto(Vec<u8>),
+    /// tem senha, e a que veio não serve (ou não veio)
+    Senha,
+    /// não é um PDF cifrado que o lopdf saiba ler
+    Nao,
+}
+
+pub fn decifrar(caminho: &std::path::Path, senha: &str) -> Cifra {
+    if !Document::load(caminho).is_ok_and(|d| d.is_encrypted()) {
+        return Cifra::Nao;
+    }
+    match Document::load_with_password(caminho, senha) {
+        Ok(mut d) => {
+            let mut b = Vec::new();
+            if d.save_to(&mut b).is_ok() {
+                Cifra::Aberto(b)
+            } else {
+                Cifra::Nao
+            }
+        }
+        Err(lopdf::Error::InvalidPassword) => Cifra::Senha,
+        Err(_) => Cifra::Nao,
+    }
+}
+
 fn paginas(d: &Document) -> Vec<ObjectId> {
     d.get_pages().into_values().collect()
 }
@@ -443,5 +470,35 @@ mod testes {
         assert_eq!(c[1].tipo, Tipo::Marca { ligado: true, estado: b"Sim".to_vec() });
         marcar(&mut l, &c[1]).unwrap();
         assert!(matches!(campos(&l)[1].tipo, Tipo::Marca { ligado: false, .. }));
+    }
+
+    #[test]
+    fn senha_aes_256() {
+        use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
+        use lopdf::{EncryptionState, EncryptionVersion, Permissions};
+        let arq = std::env::temp_dir().join(format!("wacos-pv-senha-{}.pdf", std::process::id()));
+        let mut d = pdf(2, 100);
+        d.trailer.set("ID", Object::Array(vec![Object::string_literal("0123456789abcdef"), Object::string_literal("0123456789abcdef")]));
+        let filtro: std::sync::Arc<dyn CryptFilter> = std::sync::Arc::new(Aes256CryptFilter);
+        let estado = EncryptionState::try_from(EncryptionVersion::V5 {
+            encrypt_metadata: true,
+            crypt_filters: std::collections::BTreeMap::from([(b"StdCF".to_vec(), filtro)]),
+            file_encryption_key: &[7u8; 32],
+            stream_filter: b"StdCF".to_vec(),
+            string_filter: b"StdCF".to_vec(),
+            owner_password: "dono",
+            user_password: "wacos",
+            permissions: Permissions::all(),
+        })
+        .unwrap();
+        d.encrypt(&estado).unwrap();
+        d.save(&arq).unwrap();
+        assert!(matches!(decifrar(&arq, ""), Cifra::Senha));
+        assert!(matches!(decifrar(&arq, "errada"), Cifra::Senha));
+        let Cifra::Aberto(b) = decifrar(&arq, "wacos") else { panic!("não abriu") };
+        let claro = Document::load_mem(&b).unwrap();
+        assert!(!claro.is_encrypted());
+        assert_eq!(claro.get_pages().len(), 2);
+        let _ = std::fs::remove_file(&arq);
     }
 }

@@ -410,7 +410,32 @@ fn post_box<T>(m: u32, v: T) {
         }
     }
 }
+/// o erro do Windows de senha que falta ou está errada
+fn e_de_senha(e: &Error) -> bool {
+    e.code() == ERROR_INVALID_PASSWORD.to_hresult() || e.code().0 as u32 == 0x8007052B
+}
 fn open_pdf(path: &str) -> Result<PdfDocument> {
+    match open_pdf_windows(path) {
+        // o Windows não abre a cifra AES-256 do PDF 2.0 (0x80048040, mesmo com a senha certa): o lopdf decifra na
+        // memória, sem gravar nada no disco
+        Err(e) if !e_de_senha(&e) => match paginas::decifrar(std::path::Path::new(path), &edicao::senha()) {
+            paginas::Cifra::Aberto(b) => pdf_da_memoria(&b),
+            paginas::Cifra::Senha => Err(Error::from(ERROR_INVALID_PASSWORD.to_hresult())),
+            paginas::Cifra::Nao => Err(e),
+        },
+        r => r,
+    }
+}
+fn pdf_da_memoria(b: &[u8]) -> Result<PdfDocument> {
+    let ms = InMemoryRandomAccessStream::new()?;
+    let dw_ = comum::windows::Storage::Streams::DataWriter::CreateDataWriter(&ms)?;
+    dw_.WriteBytes(b)?;
+    dw_.StoreAsync()?.get()?;
+    dw_.DetachStream()?;
+    ms.Seek(0)?;
+    PdfDocument::LoadFromStreamAsync(&ms)?.get()
+}
+fn open_pdf_windows(path: &str) -> Result<PdfDocument> {
     let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.get()?;
     let senha = edicao::senha();
     if senha.is_empty() {
@@ -465,7 +490,7 @@ fn pdf_thread() {
                     doc = Some(d);
                 }
                 Err(e) => {
-                    let senha = e.code() == ERROR_INVALID_PASSWORD.to_hresult() || e.code().0 as u32 == 0x8007052B;
+                    let senha = e_de_senha(&e);
                     info.error = tr(if senha { "O PDF tem senha." } else { "Não foi possível abrir o PDF." });
                 }
             }
