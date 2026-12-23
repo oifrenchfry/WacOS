@@ -1554,3 +1554,9 @@
 { L"Onde usar", L"Where to use" },
 { L"Como no macOS", L"Like macOS" },
 { L"Em tudo", L"Everywhere" },
+// TextEdit: buscar, substituir e imprimir
+{ L"Substituir Tudo", L"Replace All" },
+{ L"Não encontrado", L"Not found" },
+{ L"1 encontrado", L"1 found" },
+{ L"%d encontrados", L"%d found" },
+{ L"Não foi possível imprimir.", L"Couldn't print." },
