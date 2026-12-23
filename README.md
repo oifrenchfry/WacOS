@@ -2,85 +2,73 @@
 
 <img src="docs/logo-256.png" alt="WacOS logo" width="128" height="128">
 
-# WacOS
+# WacOS (fork)
 
-**macOS on top of Windows 11: menu bar, Dock, Finder, Spotlight, Control Center and Liquid Glass, in native Rust.**
-
-[![Stars](https://img.shields.io/github/stars/renzyxreal/WacOS?style=flat&logo=github&label=Stars)](https://github.com/renzyxreal/WacOS/stargazers)
-[![Downloads](https://img.shields.io/github/downloads/renzyxreal/WacOS/total?style=flat&logo=github&label=Downloads)](https://github.com/renzyxreal/WacOS/releases)
-[![Forks](https://img.shields.io/github/forks/renzyxreal/WacOS?style=flat&logo=github&label=Forks)](https://github.com/renzyxreal/WacOS/forks)
-[![Latest build](https://img.shields.io/github/v/release/renzyxreal/WacOS?style=flat&label=Build)](https://github.com/renzyxreal/WacOS/releases/latest)
-[![Also on GitLab](https://img.shields.io/badge/also_on-GitLab-FC6D26?style=flat&logo=gitlab&logoColor=white)](https://gitlab.com/renzyx/WacOS)
-![Windows 11](https://img.shields.io/badge/Windows-11-0078D4?style=flat&logo=windows11&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-native-B7410E?style=flat&logo=rust&logoColor=white)
-
-[![Download WacOS](https://img.shields.io/badge/DOWNLOAD-WacOS_for_Windows_11-0A84FF?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/renzyxreal/WacOS/releases/latest)
-[![Join the WacOS Discord](https://img.shields.io/badge/DISCORD-Join_us-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/bDVydgSKPv)
-[![Buy me a coffee](https://img.shields.io/badge/BUY_ME_A_COFFEE-renzyx-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/renzyx)
+**macOS on top of Windows 11 in native Rust, with more Mac apps and fixes on top of the original project.**
 
 </div>
 
+This is a fork of [renzyxreal/WacOS](https://github.com/renzyxreal/WacOS). WacOS was created by
+[renzyxreal](https://github.com/renzyxreal), who wrote the menu bar, Dock, Finder, Spotlight, Control Center, Liquid
+Glass, themes and most of the apps. This fork is where changes are worked on to offer back to that project. It is not
+an official WacOS release, and it publishes no downloads.
+
 ![WacOS in its five themes](docs/screenshots/themes.png)
 
-<p align="center"><sub>System 1, Leopard, Sequoia, Tahoe and Golden Gate. Pick one in System Settings &gt; Appearance &gt; Theme.</sub></p>
+<p align="center"><sub>Screenshot from the original project: its System 1, Leopard, Sequoia, Tahoe and Golden Gate themes.</sub></p>
 
-## What it is
+## What this fork adds
 
-WacOS replaces what you see on Windows 11 with the Mac: the menu bar, the Dock, Finder, Spotlight, Control Center,
-Liquid Glass and a set of Mac apps. It runs on top of Windows, so all your apps, games and drivers keep working.
+**New apps**
 
-https://github.com/user-attachments/assets/02e58b90-9ccb-4b63-852a-8c0ebd2c3375
+- Passwords, sharing the vault that Safari saves to.
+- Stickies, Voice Memos, Dictionary, Font Book, Chess and Stocks.
+- Podcasts, Books and Freeform.
+- Mail, Pages, Numbers, Keynote, TV and Find My, as Apple's websites in Mac windows.
 
-## Highlights
+**New features**
 
-- **Themes:** macOS 27 Golden Gate, macOS Tahoe, macOS Sequoia, Mac OS X Leopard and the 1984 System 1. Switching never touches your wallpaper.
-- **Real Liquid Glass**, with live refraction over whatever is behind it.
-- **Dock, Spotlight, Control Center**, Notification Center, Mission Control, Launchpad and an optional Dynamic Island.
-- **Mac title bars, alerts and Open/Save panels** in place of the Windows ones, on your other apps too.
-- **Built-in apps:** Finder, System Settings, Notes, Calendar, Music, Photos, Preview, Terminal, Weather, Maps, Passwords, Stickies, Voice Memos, Dictionary, Font Book, Chess, Stocks, Podcasts, Books, Freeform and more, plus Mail, Pages, Numbers and Keynote from iCloud.com, Find My, and Apple TV in Mac windows.
-- **Siri with AI**, using the service you choose with your own key, or a model running on your PC.
-- **Native Rust and lightweight:** no Electron, no web views, about 1% of one CPU core at rest.
+- Full-screen Spaces and Split View.
+- Screen recording, with options for microphone and computer sound.
+- Music playlists, Photos albums, Memories and Map.
+- Finder: Connect to Server, network computers, Smart Folders and suggested file names.
+- Safari: vertical tabs and dark mode for websites.
+- Terminal tabs, split pane and profiles.
+- Find, replace and print in TextEdit.
+- Preview: text search in PDFs and images, page editing, forms and password-protected PDFs.
+- QuickTime trimming and recording, Photo Booth effects and locked notes.
 
-**New in build 72:** the System 1 theme, liquid spring animations, dynamic wallpapers, Photo Booth, Mac alerts for
-every Windows box and SF Symbols in every app. Safari is coming in a later build.
+**Fixes**
 
-## Install
+- Security and performance fixes, including stricter password autofill, confirmation before AI agent mode runs
+  commands, and less CPU use by the menu bar clock and Weather widget.
+- Dynamic wallpaper and lock screen fixes.
+- The installer copes with open Finder windows and files that other programs are using.
 
-1. Download `WacOS-build-<N>.zip` from the [latest release](https://github.com/renzyxreal/WacOS/releases/latest) and extract it.
-2. Open **`WacOSSetup.exe`** and choose the full WacOS, only the apps, or only the Mac title bars.
-3. Pick a theme in **System Settings > Appearance > Theme**.
+The [merged pull requests](https://github.com/oifrenchfry/WacOS/pulls?q=is%3Apr+is%3Amerged) describe each change and
+how it was checked.
 
-To switch back to Windows, uninstall from **Settings > Apps > Installed apps > WacOS** (or open `WacOSSetup.exe`
-again). Quit anytime with `Ctrl+Alt+Shift+F12`; `Ctrl+Alt+Shift+F11` is the emergency exit that brings Explorer back.
+## How far it has been tested
 
-## Is it safe?
+The changes were built and checked mostly on automated Windows runners, and much of it has not been tried on a real PC.
+These in particular are not confirmed to work: signing in to iCloud (Mail, Pages, Numbers, Keynote), TV playback, Find My
+after signing in, microphone recording, recording real computer sound, and Windows Hello in Passwords.
 
-The full source is in this repository, there's no telemetry or account, and it installs for your user only, with no
-services, drivers or administrator rights. The title bar code never loads into games or anything with anti-cheat, and
-antivirus warnings are heuristic false positives from what a shell has to do (start at sign-in, keyboard hooks).
+Some new features go online: Dictionary (Wiktionary and Wikipedia), Stocks (Yahoo Finance's unofficial service),
+Podcasts (Apple's directory and each show's feed), the Photos map (OpenStreetMap) and the apps that open Apple's websites.
+
+## Installing
+
+The [original project's releases](https://github.com/renzyxreal/WacOS/releases/latest) are the official way to install
+WacOS. They do not include this fork's changes. To build this code for your own PC, see
+[CONTRIBUTING.md](CONTRIBUTING.md). Quit anytime with `Ctrl+Alt+Shift+F12`; `Ctrl+Alt+Shift+F11` is the emergency exit
+that brings Explorer back.
 
 ## Contributing
 
-Pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) (it also covers building), and come say hi on
-[Discord](https://discord.gg/bDVydgSKPv).
-
-## Community
-
-<a href="https://www.star-history.com/?repos=renzyxreal%2FWacOS&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=renzyxreal/WacOS&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=renzyxreal/WacOS&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=renzyxreal/WacOS&type=date&legend=top-left" />
- </picture>
-</a>
-
-## Support
-
-WacOS is free and made in my spare time. If you like it, a coffee helps a lot and keeps the updates coming ☕
-
-<a href="https://buymeacoffee.com/renzyx"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="50"></a>
-
-Starring the repository and sharing it also helps.
+WacOS is developed at [renzyxreal/WacOS](https://github.com/renzyxreal/WacOS): see [CONTRIBUTING.md](CONTRIBUTING.md) and
+the [WacOS Discord](https://discord.gg/bDVydgSKPv). If you like WacOS, you can
+[support its author](https://buymeacoffee.com/renzyx).
 
 ## License
 
