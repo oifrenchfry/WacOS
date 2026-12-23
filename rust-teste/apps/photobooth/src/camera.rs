@@ -19,6 +19,9 @@ use comum::windows::Win32::System::Com::*;
 use comum::windows::Win32::UI::WindowsAndMessaging::*;
 use comum::*;
 
+/// o efeito do Photo Booth, aplicado a cada quadro antes de mostrar e de gravar (o QuickTime não usa)
+pub static FILTRO: std::sync::OnceLock<fn(&mut Quadro)> = std::sync::OnceLock::new();
+
 pub const WM_QUADRO: u32 = WM_APP + 20;
 pub const WM_ESTADO: u32 = WM_APP + 21;
 pub const WM_GRAVADO: u32 = WM_APP + 22;
@@ -617,6 +620,9 @@ unsafe fn rodar(link: &str, h: usize, quadro: Arc<Mutex<Quadro>>, pendente: Arc<
         let Some(s) = s else { continue };
         if w == 0 || hh == 0 || !ler_quadro(&s, w, hh, padrao, &mut local) {
             continue;
+        }
+        if let Some(f) = FILTRO.get() {
+            f(&mut local);
         }
         if !pronta {
             pronta = true;

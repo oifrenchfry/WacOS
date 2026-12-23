@@ -1,5 +1,22 @@
 // Traduções que entraram no main depois do ponto do porte (4d4a898..88055ba), lidas pelo build.rs junto com src/comum
 // textos que ainda apareciam em português (Ajustes, Finder, Time Machine e voz)
+// Photo Booth: efeitos
+{ L"Brilho Suave", L"Glow" },
+{ L"Sépia", L"Sepia" },
+{ L"Preto e Branco", L"Black & White" },
+{ L"Gibi", L"Comic Book" },
+{ L"Lápis de Cor", L"Color Pencil" },
+{ L"Térmico", L"Thermal Camera" },
+{ L"Pop Art", L"Pop Art" },
+{ L"Raio X", L"X-Ray" },
+{ L"Abaulado", L"Bulge" },
+{ L"Afundado", L"Dent" },
+{ L"Redemoinho", L"Twirl" },
+{ L"Aperto", L"Squeeze" },
+{ L"Espelho", L"Mirror" },
+{ L"Olho de Peixe", L"Fish Eye" },
+{ L"Esticado", L"Stretch" },
+{ L"Túnel de Luz", L"Light Tunnel" },
 // QuickTime: aparar e gravar
 { L"Aparar", L"Trim" },
 { L"Aparar…", L"Trim…" },
