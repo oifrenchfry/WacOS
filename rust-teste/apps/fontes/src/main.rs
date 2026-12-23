@@ -1,11 +1,13 @@
 //! Catálogo de Fontes (o Font Book do macOS): a grade das famílias instaladas, a ficha de cada uma com todas as
-//! faces e um texto de amostra, favoritas, e instalar (arrastar ou "+") e remover as fontes do usuário.
-//! Favoritas em %APPDATA%\Shell\fontes-favoritas.txt.
+//! faces, um texto de amostra e a grade de caracteres; vistas em grade, amostra e lista; favoritas e coleções;
+//! instalar (arrastar ou "+"), desativar, validar, exportar e remover as fontes do usuário.
+//! Favoritas, coleções e desativadas em %APPDATA%\Shell\fontes-*.txt.
 //!
 //!   WacOSFontBook [fonte.ttf] [--foto saida.png]
 #![windows_subsystem = "windows"]
 
 mod catalogo;
+mod extras;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -28,6 +30,16 @@ const TODAS: usize = 0;
 const USUARIO: usize = 1;
 const FAVORITAS: usize = 2;
 const MONO: usize = 3;
+const DESATIVADAS: usize = 4;
+/// as coleções da pessoa: COLECAO + índice
+const COLECAO: usize = 10;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Modo {
+    Grade,
+    Amostra,
+    Lista,
+}
 
 #[derive(Clone, Copy)]
 enum Alvo {
@@ -42,6 +54,12 @@ enum Alvo {
     Face(usize),
     Menor,
     Maior,
+    NovaColecao,
+    Vista(Modo),
+    /// índice em `desativadas`
+    Desativada(usize),
+    Caracteres,
+    Caractere(char),
 }
 
 struct App {
@@ -58,6 +76,12 @@ struct App {
     altura: f32,
     hits: Vec<(Alvo, RectF)>,
     formatos: HashMap<String, IDWriteTextFormat>,
+    modo: Modo,
+    colecoes: Vec<extras::Colecao>,
+    desativadas: Vec<catalogo::Desativada>,
+    /// a grade de caracteres da face aberta (None: mostrando a amostra)
+    caracteres: Option<Vec<char>>,
+    copiado: Option<char>,
 }
 static A: Global<Option<App>> = Global::new(None);
 fn a() -> &'static mut App {
@@ -95,6 +119,8 @@ fn visiveis() -> Vec<usize> {
             USUARIO => f.usuario,
             FAVORITAS => s.favoritas.contains(&f.nome),
             MONO => f.mono,
+            DESATIVADAS => false,
+            n if n >= COLECAO => s.colecoes.get(n - COLECAO).is_some_and(|c| c.tem(f)),
             _ => true,
         })
         .filter(|(_, f)| q.is_empty() || f.nome.to_lowercase().contains(&q))
@@ -106,6 +132,8 @@ fn recarregar() {
     let aberta = a().aberta.map(|i| a().familias[i].nome.clone());
     a().formatos.clear();
     a().familias = catalogo::familias();
+    a().desativadas = catalogo::desativadas();
+    a().caracteres = None;
     a().aberta = aberta.and_then(|n| a().familias.iter().position(|f| f.nome == n));
     a().face = a().aberta.map(|i| regular(&a().familias[i])).unwrap_or(0);
     invalidate();
@@ -115,6 +143,215 @@ fn abrir(i: usize) {
     a().aberta = Some(i);
     a().face = regular(&a().familias[i]);
     a().scroll = 0.0;
+    a().caracteres = None;
+    a().copiado = None;
+}
+
+fn carregar_caracteres() {
+    let Some(i) = a().aberta else { return };
+    let f = &a().familias[i];
+    let x = &f.faces[a().face.min(f.faces.len() - 1)];
+    a().caracteres = Some(catalogo::caracteres(&f.nome, x.peso, x.largura, x.inclinacao));
+}
+
+fn avisar(t: &str) {
+    message_box(t, &tr("Catálogo de Fontes"), MB_OK | MB_ICONINFORMATION);
+}
+
+fn menu(itens: &[(usize, String, bool)]) -> usize {
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return 0 };
+        for (id, texto, marcado) in itens {
+            if *id == 0 {
+                let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
+            } else {
+                append_menu(m, if *marcado { MF_CHECKED } else { MF_STRING }, *id, texto);
+            }
+        }
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, wnd(), None).0;
+        let _ = DestroyMenu(m);
+        r as usize
+    }
+}
+
+/// o nome digitado num campo no lugar do retângulo
+fn pedir_nome(r: RectF, inicial: &str, feito: impl Fn(String) + 'static) {
+    field_open(r, inicial, 13.0, false, move |t, key| {
+        let t = t.replace('\t', " ").trim().to_string();
+        if key != VK_ESCAPE.0 as i32 && !t.is_empty() && !t.starts_with('#') {
+            feito(t);
+            invalidate();
+        }
+    });
+}
+
+fn nova_colecao(r: RectF, com: Option<String>) {
+    let base = tr("Nova Coleção");
+    let mut nome = base.clone();
+    let mut n = 2;
+    while a().colecoes.iter().any(|c| c.nome == nome) {
+        nome = format!("{base} {n}");
+        n += 1;
+    }
+    a().colecoes.push(extras::Colecao { nome: nome.clone(), regra: None, familias: com.into_iter().collect() });
+    extras::guardar(&a().colecoes);
+    let i = a().colecoes.len() - 1;
+    a().colecao = COLECAO + i;
+    a().aberta = None;
+    pedir_nome(r, &nome, move |novo| {
+        if let Some(c) = a().colecoes.get_mut(i) {
+            c.nome = novo;
+            extras::guardar(&a().colecoes);
+        }
+    });
+}
+
+/// reúne as famílias cujo nome ou estilo tem o texto digitado
+fn nova_inteligente(r: RectF) {
+    pedir_nome(r, "", |regra| {
+        a().colecoes.push(extras::Colecao { nome: cf!(tr("Contém “%ls”"), regra.clone()), regra: Some(regra), familias: Vec::new() });
+        extras::guardar(&a().colecoes);
+        a().colecao = COLECAO + a().colecoes.len() - 1;
+        a().aberta = None;
+        a().scroll = 0.0;
+    });
+}
+
+fn exportar(v: &[Familia]) {
+    let Some(pasta) = extras::escolher_pasta() else { return };
+    let (ok, falhas) = extras::exportar(v, &pasta);
+    if falhas > 0 {
+        avisar(&cf!(tr("%d arquivos exportados; %d não puderam ser copiados."), ok as i32, falhas as i32));
+    } else {
+        avisar(&cf!(tr("%d arquivos exportados."), ok as i32));
+    }
+}
+
+fn validar(v: &[Familia]) {
+    let problemas = extras::validar(v, &a().familias);
+    if problemas.is_empty() {
+        avisar(&cf!(tr("Nenhum problema em %d famílias."), v.len() as i32));
+    } else {
+        let mostra: Vec<String> = problemas.iter().take(20).cloned().collect();
+        avisar(&format!("{}\n\n{}", cf!(tr("%d problemas:"), problemas.len() as i32), mostra.join("\n")));
+    }
+}
+
+fn desativar(i: usize) {
+    let f = a().familias[i].clone();
+    a().aberta = None;
+    a().formatos.clear();
+    let ok = catalogo::desativar(&f);
+    recarregar();
+    if !ok {
+        avisar(&tr("Não foi possível desativar a fonte."));
+    }
+}
+
+/// o botão direito numa família
+fn menu_familia(i: usize, r: RectF) {
+    let f = a().familias[i].clone();
+    let mut itens = vec![(1, tr("Favorita"), a().favoritas.contains(&f.nome)), (0, String::new(), false)];
+    for (k, c) in a().colecoes.iter().enumerate() {
+        if c.regra.is_none() {
+            itens.push((100 + k, c.nome.clone(), c.familias.contains(&f.nome)));
+        }
+    }
+    itens.push((2, tr("Nova Coleção com Esta Fonte"), false));
+    itens.push((0, String::new(), false));
+    itens.push((3, tr("Validar"), false));
+    itens.push((4, tr("Exportar…"), false));
+    if f.usuario {
+        itens.push((5, tr("Desativar"), false));
+        itens.push((6, tr("Remover"), false));
+    }
+    match menu(&itens) {
+        1 => {
+            if !a().favoritas.remove(&f.nome) {
+                a().favoritas.insert(f.nome.clone());
+            }
+            guardar_favoritas();
+        }
+        2 => nova_colecao(r, Some(f.nome.clone())),
+        3 => validar(std::slice::from_ref(&f)),
+        4 => exportar(std::slice::from_ref(&f)),
+        5 => desativar(i),
+        6 => {
+            a().aberta = Some(i);
+            remover_aberta();
+        }
+        n if n >= 100 => {
+            if let Some(c) = a().colecoes.get_mut(n - 100) {
+                if let Some(p) = c.familias.iter().position(|x| *x == f.nome) {
+                    c.familias.remove(p);
+                } else {
+                    c.familias.push(f.nome.clone());
+                }
+                extras::guardar(&a().colecoes);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// o botão direito numa coleção da barra lateral
+fn menu_colecao(c: usize, r: RectF) {
+    let do_usuario = c >= COLECAO;
+    let mut itens = vec![(3, tr("Validar"), false), (4, tr("Exportar…"), false)];
+    if do_usuario {
+        itens.push((0, String::new(), false));
+        itens.push((1, tr("Renomear"), false));
+        itens.push((2, tr("Apagar Coleção"), false));
+    }
+    let antes = a().colecao;
+    a().colecao = c;
+    let v: Vec<Familia> = visiveis().iter().map(|&i| a().familias[i].clone()).collect();
+    a().colecao = antes;
+    match menu(&itens) {
+        1 => {
+            let k = c - COLECAO;
+            if let Some(nome) = a().colecoes.get(k).map(|c| c.nome.clone()) {
+                pedir_nome(r, &nome, move |novo| {
+                    if let Some(c) = a().colecoes.get_mut(k) {
+                        c.nome = novo;
+                        extras::guardar(&a().colecoes);
+                    }
+                });
+            }
+        }
+        2 => {
+            if c - COLECAO < a().colecoes.len() {
+                a().colecoes.remove(c - COLECAO);
+                extras::guardar(&a().colecoes);
+                a().colecao = TODAS;
+                a().aberta = None;
+            }
+        }
+        3 => validar(&v),
+        4 => exportar(&v),
+        _ => {}
+    }
+}
+
+fn menu_desativada(k: usize) {
+    let Some(nome) = a().desativadas.get(k).map(|d| d.familia.clone()) else { return };
+    match menu(&[(1, tr("Ativar"), false), (2, tr("Remover"), false)]) {
+        1 => {
+            if !catalogo::ativar(&nome) {
+                avisar(&tr("Não foi possível ativar a fonte."));
+            }
+            recarregar();
+        }
+        2 => {
+            if message_box(&cf!(tr("Remover a fonte \"%ls\"? Os arquivos vão para a Lixeira."), nome.clone()), &tr("Catálogo de Fontes"), MB_OKCANCEL | MB_ICONWARNING) == IDOK {
+                catalogo::remover_desativada(&nome);
+                recarregar();
+            }
+        }
+        _ => {}
+    }
 }
 
 fn instalar(arquivos: &[PathBuf]) {
@@ -169,6 +406,10 @@ fn favoritar() {
     if !a().favoritas.remove(&n) {
         a().favoritas.insert(n);
     }
+    guardar_favoritas();
+}
+
+fn guardar_favoritas() {
     let mut v: Vec<String> = a().favoritas.iter().cloned().collect();
     v.sort();
     write_lines(&data_path("fontes-favoritas.txt"), &v);
@@ -191,6 +432,69 @@ fn cinza() -> Cor {
 
 fn amostra_padrao() -> String {
     tr("ABCDEFGHIJKLM NOPQRSTUVWXYZ\nabcdefghijklm nopqrstuvwxyz\n0123456789 !?&@#$%")
+}
+
+/// vistas "amostra" (um bloco por família, com uma frase) e "lista" (o nome na própria fonte)
+fn pintar_linhas(sz_w: f32, sz_h: f32, amostra: bool) {
+    let v = visiveis();
+    let alt = if amostra { 92.0 } else { 34.0 };
+    a().altura = v.len() as f32 * alt + 24.0;
+    let dark = dark();
+    let frase = if a().amostra.is_empty() { tr("A ligeira raposa marrom pula sobre o cão preguiçoso.") } else { a().amostra.clone() };
+    for (k, &i) in v.iter().enumerate() {
+        let y = BARRA + 12.0 + k as f32 * alt - a().scroll;
+        if y + alt < BARRA || y > sz_h {
+            continue;
+        }
+        let f = &a().familias[i];
+        let nome = f.nome.clone();
+        let estilos = f.faces.len();
+        let face = f.faces[regular(f)].clone();
+        let r = rf(LADO + 12.0, y, sz_w - 12.0, y + alt - 4.0);
+        if amostra {
+            text(&nome, &fmt_w(11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD), rf(r.left + 10.0, y + 2.0, r.right, y + 20.0), cinza());
+            if let Some(tf) = formato(&nome, &face, 34.0) {
+                unsafe {
+                    let _ = tf.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                    let _ = tf.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                    let _ = tf.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                }
+                text(&frase, &tf, rf(r.left + 10.0, y + 20.0, r.right - 8.0, y + alt - 8.0), tinta());
+            }
+        } else {
+            if let Some(tf) = formato(&nome, &face, 16.0) {
+                unsafe {
+                    let _ = tf.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                    let _ = tf.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                }
+                text(&nome, &tf, rf(r.left + 10.0, y, r.right - 90.0, y + alt - 4.0), tinta());
+            }
+            text(&cf!(tr("%d estilos"), estilos as i32), &fmt_wa(11.5, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING), rf(r.right - 90.0, y + 6.0, r.right - 10.0, y + 26.0), cinza());
+        }
+        fill(rf(r.left, y + alt - 2.5, r.right, y + alt - 2.0), if dark { rgb(255, 255, 255, 0.08) } else { rgb(0, 0, 0, 0.08) }, 0.0);
+        a().hits.push((Alvo::Cartao(i), r));
+    }
+    if v.is_empty() {
+        let c = fmt_wa(14.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
+        text(&tr("Nenhuma fonte"), &c, rf(LADO, BARRA, sz_w, sz_h - BARRA), cinza());
+    }
+}
+
+/// as fontes desativadas não carregam: só o nome, apagado
+fn pintar_desativadas(sz_w: f32, sz_h: f32) {
+    let n = a().desativadas.len();
+    a().altura = n as f32 * 34.0 + 24.0;
+    for k in 0..n {
+        let y = BARRA + 12.0 + k as f32 * 34.0 - a().scroll;
+        let r = rf(LADO + 12.0, y, sz_w - 12.0, y + 30.0);
+        text(&a().desativadas[k].familia.clone(), &fmt(14.0), rf(r.left + 10.0, y, r.right - 120.0, y + 30.0), cinza());
+        text(&tr("Desativada"), &fmt_wa(11.5, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING), rf(r.right - 120.0, y + 6.0, r.right - 10.0, y + 26.0), cinza());
+        a().hits.push((Alvo::Desativada(k), r));
+    }
+    if n == 0 {
+        let c = fmt_wa(14.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
+        text(&tr("Nenhuma fonte"), &c, rf(LADO, BARRA, sz_w, sz_h - BARRA), cinza());
+    }
 }
 
 fn pintar_grade(sz_w: f32, sz_h: f32) {
@@ -255,7 +559,43 @@ fn pintar_ficha(i: usize, sz_w: f32, sz_h: f32) {
         a().hits.push((Alvo::Face(k), r));
         px += larg + 6.0;
     }
-    y += 42.0;
+    y += 36.0;
+    let rot = if a().caracteres.is_some() { tr("Amostra") } else { tr("Caracteres") };
+    let larg = text_w(&pf, &rot) + 26.0;
+    let r = rf(x, y, x + larg, y + 26.0);
+    fill(r, if dark { rgb(255, 255, 255, 0.08) } else { rgb(0, 0, 0, 0.05) }, 6.0);
+    text(&rot, &pf, r, tinta());
+    a().hits.push((Alvo::Caracteres, r));
+    if let Some(c) = a().copiado {
+        text(&cf!(tr("Copiado: %ls"), c.to_string()), &fmt(11.5), rf(r.right + 12.0, y + 5.0, w_, y + 26.0), cinza());
+    }
+    y += 36.0;
+    if let Some(v) = a().caracteres.clone() {
+        let lado = 46.0;
+        let cols = (((w_ - x) / lado).floor() as usize).max(1);
+        let tf = formato(&f.nome, &face, 22.0);
+        if let Some(tf) = &tf {
+            unsafe {
+                let _ = tf.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                let _ = tf.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            }
+        }
+        for (k, c) in v.iter().enumerate() {
+            let cy = y + (k / cols) as f32 * lado;
+            if cy + lado < BARRA || cy > sz_h {
+                continue;
+            }
+            let r = rf(x + (k % cols) as f32 * lado, cy, x + (k % cols) as f32 * lado + lado - 4.0, cy + lado - 4.0);
+            fill(r, if dark { rgb(255, 255, 255, 0.06) } else { rgb(0, 0, 0, 0.04) }, 6.0);
+            if let Some(tf) = &tf {
+                text(&c.to_string(), tf, r, tinta());
+            }
+            a().hits.push((Alvo::Caractere(*c), r));
+        }
+        y += v.len().div_ceil(cols) as f32 * lado;
+        a().altura = y + a().scroll - BARRA + 16.0;
+        return;
+    }
     // amostra (clique para trocar o texto)
     let amostra = if a().amostra.is_empty() { amostra_padrao() } else { a().amostra.clone() };
     let tam = a().tamanho;
@@ -300,7 +640,6 @@ fn pintar_ficha(i: usize, sz_w: f32, sz_h: f32) {
         y += 22.0;
     }
     a().altura = y + a().scroll - BARRA + 16.0;
-    let _ = sz_h;
 }
 
 fn paint() {
@@ -316,7 +655,12 @@ fn paint() {
     push_clip(rf(LADO, BARRA, sz.width, sz.height));
     match a().aberta {
         Some(i) => pintar_ficha(i, sz.width, sz.height),
-        None => pintar_grade(sz.width, sz.height),
+        None if a().colecao == DESATIVADAS => pintar_desativadas(sz.width, sz.height),
+        None => match a().modo {
+            Modo::Grade => pintar_grade(sz.width, sz.height),
+            Modo::Amostra => pintar_linhas(sz.width, sz.height, true),
+            Modo::Lista => pintar_linhas(sz.width, sz.height, false),
+        },
     }
     pop_clip();
 
@@ -330,7 +674,12 @@ fn paint() {
     fill(rf(LADO - 0.5, 0.0, LADO, sz.height), fio, 0.0);
     let linha = fmt(13.0);
     let mut y = BARRA;
-    for (i, nome) in [(TODAS, tr("Todas as Fontes")), (USUARIO, tr("Minhas Fontes")), (FAVORITAS, tr("Favoritas")), (MONO, tr("Largura Fixa"))] {
+    let mut lista = vec![(TODAS, tr("Todas as Fontes")), (USUARIO, tr("Minhas Fontes")), (FAVORITAS, tr("Favoritas")), (MONO, tr("Largura Fixa"))];
+    if !a().desativadas.is_empty() {
+        lista.push((DESATIVADAS, tr("Desativadas")));
+    }
+    lista.extend(a().colecoes.iter().enumerate().map(|(k, c)| (COLECAO + k, c.nome.clone())));
+    for (i, nome) in lista {
         let r = rf(8.0, y, LADO - 8.0, y + 28.0);
         let on = i == a().colecao;
         if on {
@@ -340,6 +689,9 @@ fn paint() {
         a().hits.push((Alvo::Colecao(i), r));
         y += 30.0;
     }
+    let r = rf(8.0, y + 4.0, LADO - 8.0, y + 30.0);
+    text(&format!("+  {}", tr("Nova Coleção")), &fmt(12.0), rf(r.left + 10.0, r.top, r.right, r.bottom), cinza());
+    a().hits.push((Alvo::NovaColecao, r));
     let n = visiveis().len();
     text(&cf!(tr("%d famílias"), n as i32), &fmt(11.0), rf(18.0, sz.height - 26.0, LADO - 8.0, sz.height - 8.0), cinza());
 
@@ -364,6 +716,9 @@ fn paint() {
         }
     } else {
         botao(x0, "\u{E710}", Alvo::Mais, tinta());
+        for (k, (ic, m)) in [("\u{F0E2}", Modo::Grade), ("\u{E8D2}", Modo::Amostra), ("\u{E8FD}", Modo::Lista)].into_iter().enumerate() {
+            botao(x0 + 56.0 + k as f32 * 36.0, ic, Alvo::Vista(m), if a().modo == m { kit::destaque() } else { tinta() });
+        }
     }
     let larg = 220.0f32.min(sz.width * 0.3);
     let cr = rf(sz.width - CAMPO_BARRA_DIR - larg, 10.0, sz.width - CAMPO_BARRA_DIR, 42.0);
@@ -482,9 +837,48 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     }
                     Alvo::Estrela => favoritar(),
                     Alvo::Remover => remover_aberta(),
-                    Alvo::Face(k) => a().face = k,
+                    Alvo::Face(k) => {
+                        a().face = k;
+                        if a().caracteres.is_some() {
+                            carregar_caracteres();
+                        }
+                    }
+                    Alvo::NovaColecao => match menu(&[(1, tr("Nova Coleção"), false), (2, tr("Nova Coleção Inteligente…"), false)]) {
+                        1 => nova_colecao(r, None),
+                        2 => nova_inteligente(r),
+                        _ => {}
+                    },
+                    Alvo::Vista(m) => {
+                        a().modo = m;
+                        a().scroll = 0.0;
+                    }
+                    Alvo::Desativada(k) => menu_desativada(k),
+                    Alvo::Caracteres => {
+                        a().scroll = 0.0;
+                        a().copiado = None;
+                        if a().caracteres.take().is_none() {
+                            carregar_caracteres();
+                        }
+                    }
+                    Alvo::Caractere(c) => {
+                        if comum::util::clipboard_set_text(h, &c.to_string()) {
+                            a().copiado = Some(c);
+                        }
+                    }
                     Alvo::Menor => a().tamanho = (a().tamanho - 4.0).max(10.0),
                     Alvo::Maior => a().tamanho = (a().tamanho + 4.0).min(96.0),
+                }
+                invalidate();
+                return LRESULT(0);
+            }
+            WM_RBUTTONUP => {
+                let s_ = sc();
+                let (x, y) = (get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
+                match a().hits.iter().rev().find(|(_, r)| in_rect(r, x, y)).copied() {
+                    Some((Alvo::Cartao(i), r)) => menu_familia(i, rf(r.left, r.top, r.left + 200.0, r.top + 26.0)),
+                    Some((Alvo::Colecao(c), r)) => menu_colecao(c, r),
+                    Some((Alvo::Desativada(k), _)) => menu_desativada(k),
+                    _ => {}
                 }
                 invalidate();
                 return LRESULT(0);
@@ -541,6 +935,11 @@ fn main() {
         altura: 0.0,
         hits: Vec::new(),
         formatos: HashMap::new(),
+        modo: Modo::Grade,
+        colecoes: extras::ler(),
+        desativadas: catalogo::desativadas(),
+        caracteres: None,
+        copiado: None,
     });
     set_bar_wanted(BARRA);
     let Some(h) = create_main("WacOSFontBookJanela", &tr("Catálogo de Fontes"), proc_, 920, 620) else { std::process::exit(1) };

@@ -1512,7 +1512,7 @@ fn do_uninstall() {
     }
     if a().ch.del_settings && !exists(&cpp) {
         // só os ajustes e os caches: as notas, os lembretes, os eventos, os contatos e os alarmes ficam
-        let ficam = ["notas", "lembretes.txt", "calendario.txt", "contatos.txt", "relogio.txt", "fotos-favoritos.txt", "assinatura.txt", "feriados.txt", "adesivos", "gravacoes", "bolsa.txt", "fontes-favoritas.txt"];
+        let ficam = ["notas", "lembretes.txt", "calendario.txt", "contatos.txt", "relogio.txt", "fotos-favoritos.txt", "assinatura.txt", "feriados.txt", "adesivos", "gravacoes", "bolsa.txt", "fontes-favoritas.txt", "fontes-colecoes.txt", "fontes-desativadas.txt", "xadrez.txt", "dicionario.txt"];
         let cfg = format!("{}\\Shell", env("APPDATA"));
         if cfg.len() > 6 {
             if let Ok(rd) = std::fs::read_dir(&cfg) {

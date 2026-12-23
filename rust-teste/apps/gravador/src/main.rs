@@ -1,10 +1,14 @@
-//! Gravador (o Voice Memos do macOS): grava do microfone, lista as gravações, toca com a forma de onda, renomeia,
-//! apara (numa cópia), exporta e apaga (para a Lixeira). Cada gravação é um .wav em %APPDATA%\Shell\gravacoes.
+//! Gravador (o Voice Memos do macOS): grava do microfone, lista as gravações (com pastas, favoritas e busca), toca
+//! com a forma de onda em outra velocidade, pulando silêncios ou realçada, substitui um trecho, apara (numa cópia),
+//! duplica, transcreve, exporta e apaga (para a Lixeira). Cada gravação é um .wav em %APPDATA%\Shell\gravacoes.
 //!
 //!   WacOSVoiceMemos [--dados <pasta>] [--foto saida.png]
 #![windows_subsystem = "windows"]
 
 mod audio;
+mod biblioteca;
+mod efeitos;
+mod transcrever;
 mod wav;
 
 use std::io::Read;
@@ -13,15 +17,25 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use audio::{Gravacao, Tocador};
+use biblioteca::Ajustes;
 use comum::app2d::{self, *};
 use comum::windows::core::PCWSTR;
 use comum::windows::Win32::Foundation::*;
+use comum::windows::Win32::Graphics::Direct2D::Common::D2D_POINT_2F;
+use comum::windows::Win32::Graphics::Gdi::ScreenToClient;
 use comum::windows::Win32::Graphics::DirectWrite::*;
 use comum::windows::Win32::UI::Input::KeyboardAndMouse::*;
 use comum::windows::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
 use comum::windows::Win32::UI::WindowsAndMessaging::*;
 use comum::*;
 use wav::{duracao, Formato};
+
+const WM_TRANSCRITO: u32 = WM_APP + 6;
+/// o que a substituição grava antes de entrar por cima da original
+const TRABALHO: &str = ".substituir.wav";
+const VELOCIDADES: [f32; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+/// onde começa a lista, abaixo do seletor de pasta e da busca
+const TOPO_LISTA: f32 = BARRA + 70.0;
 
 const BARRA: f32 = 52.0;
 const LADO: f32 = 280.0;
@@ -36,6 +50,8 @@ enum Alvo {
     PausarGravacao,
     Concluir,
     Tocar,
+    Vista,
+    Busca,
     Voltar15,
     Avancar15,
     Nome,
@@ -45,6 +61,10 @@ enum Alvo {
     CancelarCorte,
     Exportar,
     Apagar,
+    Substituir,
+    Opcoes,
+    Favorita,
+    Transcricao,
 }
 
 struct Item {
@@ -53,6 +73,10 @@ struct Item {
     segundos: f64,
     /// minutos desde 1970
     quando: i64,
+    pasta: String,
+    favorita: bool,
+    /// a transcrição em minúsculas, para a busca
+    texto: String,
 }
 
 struct Aberta {
@@ -60,8 +84,20 @@ struct Aberta {
     pcm: Arc<Vec<u8>>,
     formato: Formato,
     picos: Vec<f32>,
-    /// byte onde o play começa
+    /// byte onde o play começa (no original)
     pos: usize,
+    ajustes: Ajustes,
+    /// o som já com os ajustes (feito no primeiro play)
+    faixa: Option<(Arc<Vec<u8>>, efeitos::Mapa)>,
+    transcricao: Option<String>,
+}
+
+/// o que a lista mostra
+#[derive(Clone, PartialEq)]
+enum Vista {
+    Todas,
+    Favoritas,
+    Pasta(String),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -85,6 +121,13 @@ struct App {
     onda: RectF,
     scroll: f32,
     hits: Vec<(Alvo, RectF)>,
+    vista: Vista,
+    busca: String,
+    /// (a gravação, o byte dela onde a nova entra)
+    substituindo: Option<(PathBuf, usize)>,
+    transcrevendo: std::collections::HashSet<PathBuf>,
+    ver_texto: bool,
+    rolagem_texto: f32,
 }
 static A: Global<Option<App>> = Global::new(None);
 fn a() -> &'static mut App {
@@ -109,47 +152,79 @@ fn examinar(p: &Path) -> Option<(Formato, usize, usize)> {
 
 fn listar() {
     let mut v = Vec::new();
-    for e in std::fs::read_dir(&a().pasta).into_iter().flatten().flatten() {
-        let p = e.path();
-        if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")) {
-            continue;
-        }
+    for (p, pasta) in biblioteca::arquivos(&a().pasta) {
         let Some((f, _, n)) = examinar(&p) else { continue };
-        let quando = e
-            .metadata()
+        let quando = std::fs::metadata(&p)
             .ok()
             .and_then(|m| m.created().or_else(|_| m.modified()).ok())
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64 / 60)
             .unwrap_or(0);
         let nome = p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        v.push(Item { arquivo: p, nome, segundos: f.segundos(n), quando });
+        let favorita = biblioteca::ajustes(&p).favorita;
+        let texto = std::fs::read_to_string(p.with_extension("txt")).unwrap_or_default().to_lowercase();
+        v.push(Item { arquivo: p, nome, segundos: f.segundos(n), quando, pasta, favorita, texto });
     }
     v.sort_by(|x, y| y.quando.cmp(&x.quando).then_with(|| y.nome.cmp(&x.nome)));
     a().itens = v;
+}
+
+/// os índices que a vista e a busca deixam na lista
+fn visiveis() -> Vec<usize> {
+    let s = a();
+    let q = s.busca.to_lowercase();
+    s.itens
+        .iter()
+        .enumerate()
+        .filter(|(_, it)| match &s.vista {
+            Vista::Todas => true,
+            Vista::Favoritas => it.favorita,
+            Vista::Pasta(p) => &it.pasta == p,
+        })
+        .filter(|(_, it)| q.is_empty() || it.nome.to_lowercase().contains(&q) || it.texto.contains(&q))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 fn abrir(arquivo: &Path) {
     a().tocador = None;
     a().corte = None;
     a().aberta = None;
+    a().rolagem_texto = 0.0;
     let Some(i) = a().itens.iter().position(|x| x.arquivo == arquivo) else { return };
     a().sel = i;
     let Some((formato, ini, n)) = examinar(arquivo) else { return };
     let Ok(dados) = std::fs::read(arquivo) else { return };
     let pcm: Vec<u8> = dados.get(ini..ini + n).map(<[u8]>::to_vec).unwrap_or_default();
     let picos = wav::picos(&pcm, 600);
-    a().aberta = Some(Aberta { arquivo: arquivo.to_path_buf(), pcm: Arc::new(pcm), formato, picos, pos: 0 });
+    let ajustes = biblioteca::ajustes(arquivo);
+    let transcricao = std::fs::read_to_string(arquivo.with_extension("txt")).ok();
+    a().aberta = Some(Aberta { arquivo: arquivo.to_path_buf(), pcm: Arc::new(pcm), formato, picos, pos: 0, ajustes, faixa: None, transcricao });
+}
+
+/// a primeira gravação à vista, ou nenhuma
+fn abrir_primeira() {
+    match visiveis().first().map(|&i| a().itens[i].arquivo.clone()) {
+        Some(p) => abrir(&p),
+        None => {
+            a().tocador = None;
+            a().aberta = None;
+        }
+    }
 }
 
 /// um nome livre na pasta: "Nova Gravação", "Nova Gravação 2"...
 fn livre(base: &str) -> PathBuf {
     let base = wav::nome_de_arquivo(base);
     let base = if base.is_empty() { "Audio".to_string() } else { base };
-    let mut p = a().pasta.join(format!("{base}.wav"));
+    let dir = match &a().vista {
+        Vista::Pasta(p) => a().pasta.join(p),
+        _ => a().pasta.clone(),
+    };
+    let mut p = dir.join(format!("{base}.wav"));
     let mut n = 2;
     while p.exists() {
-        p = a().pasta.join(format!("{base} {n}.wav"));
+        p = dir.join(format!("{base} {n}.wav"));
         n += 1;
     }
     p
@@ -161,26 +236,80 @@ fn gravar() {
     }
     a().tocador = None;
     a().corte = None;
-    match Gravacao::comecar(livre(&tr("Nova Gravação"))) {
+    a().busca.clear();
+    comecar(livre(&tr("Nova Gravação")));
+}
+
+fn comecar(arquivo: PathBuf) -> bool {
+    match Gravacao::comecar(arquivo) {
         Ok(g) => {
             a().gravacao = Some(g);
             ligar_timer();
+            true
         }
         Err(()) => {
             let t = tr("Não foi possível gravar. Ligue um microfone e, nas Configurações do Windows, permita que apps da área de trabalho o usem. Abrir as configurações?");
             if message_box(&t, &titulo(), MB_OKCANCEL | MB_ICONWARNING) == IDOK {
                 shell_open("ms-settings:privacy-microphone", None);
             }
+            false
         }
     }
 }
 
+/// grava por cima da aberta, a partir de onde o cursor está
+fn substituir() {
+    if a().gravacao.is_some() {
+        return;
+    }
+    let de = posicao();
+    let Some(x) = &a().aberta else { return };
+    if x.formato != Formato::GRAVACAO {
+        avisar(&tr("Só dá para substituir um trecho em gravações feitas neste app."));
+        return;
+    }
+    let (arquivo, de) = (x.arquivo.clone(), if de >= x.pcm.len() { x.pcm.len() } else { de });
+    a().tocador = None;
+    a().corte = None;
+    a().ver_texto = false;
+    let trabalho = arquivo.with_file_name(TRABALHO);
+    let _ = std::fs::remove_file(&trabalho);
+    if comecar(trabalho) {
+        a().substituindo = Some((arquivo, de));
+    }
+}
+
+/// fecha a gravação em andamento; devolve o arquivo que ficou e onde o cursor vai
+fn terminar_gravacao() -> Option<(PathBuf, usize)> {
+    let g = a().gravacao.take()?;
+    let gravado = g.terminar();
+    let Some((original, de)) = a().substituindo.take() else { return Some((gravado, 0)) };
+    let pcm_de = |p: &Path| examinar(p).and_then(|(_, ini, n)| std::fs::read(p).ok()?.get(ini..ini + n).map(<[u8]>::to_vec));
+    if let (Some(velho), Some(novo)) = (pcm_de(&original), pcm_de(&gravado)) {
+        let junto = efeitos::substituir(&velho, &novo, de);
+        let mut dados = wav::cabecalho(Formato::GRAVACAO, junto.len()).to_vec();
+        dados.extend_from_slice(&junto);
+        if comum::ajustes::gravar_texto_atomico_sem_trava(&original, &dados).is_ok() {
+            let _ = std::fs::remove_file(&gravado);
+            // a transcrição antiga não vale mais
+            let _ = std::fs::remove_file(original.with_extension("txt"));
+            return Some((original, de + novo.len()));
+        }
+    }
+    // não deu para juntar: o que foi gravado vira uma gravação separada, sem se perder
+    let destino = livre(&tr("Nova Gravação"));
+    let _ = std::fs::rename(&gravado, &destino);
+    Some((destino, 0))
+}
+
 fn concluir() {
-    let Some(g) = a().gravacao.take() else { return };
-    let falhou = g.estado.falhou.load(Ordering::SeqCst);
-    let arquivo = g.terminar();
+    let Some(falhou) = a().gravacao.as_ref().map(|g| g.estado.falhou.load(Ordering::SeqCst)) else { return };
+    let Some((arquivo, pos)) = terminar_gravacao() else { return };
     listar();
     abrir(&arquivo);
+    if let Some(x) = &mut a().aberta {
+        x.pos = pos.min(x.pcm.len());
+    }
     a().scroll = 0.0;
     if falhou {
         avisar(&tr("A gravação parou antes da hora: confira o espaço em disco."));
@@ -193,16 +322,56 @@ fn ligar_timer() {
     }
 }
 
+fn preparar() {
+    let Some(x) = &mut a().aberta else { return };
+    if x.faixa.is_some() {
+        return;
+    }
+    let aj = x.ajustes;
+    let mut pcm = x.pcm.clone();
+    let mut mapa = Vec::new();
+    if aj.realce {
+        pcm = Arc::new(efeitos::realcar(&pcm, x.formato));
+    }
+    if aj.silencio {
+        let (curto, m) = efeitos::sem_silencios(&pcm, x.formato);
+        pcm = Arc::new(curto);
+        mapa = m;
+    }
+    if aj.velocidade != 1.0 {
+        pcm = Arc::new(efeitos::na_velocidade(&pcm, x.formato, aj.velocidade));
+    }
+    x.faixa = Some((pcm, mapa));
+}
+
+/// byte do original -> byte da faixa tocada
+fn na_faixa(x: &Aberta, byte: usize) -> usize {
+    let Some((_, mapa)) = &x.faixa else { return byte };
+    let b = if x.ajustes.silencio { efeitos::do_original(mapa, byte) } else { byte };
+    let b = (b as f64 / x.ajustes.velocidade as f64) as usize;
+    b - b % x.formato.bloco()
+}
+
+fn no_original(x: &Aberta, byte: usize) -> usize {
+    let Some((_, mapa)) = &x.faixa else { return byte };
+    let b = (byte as f64 * x.ajustes.velocidade as f64) as usize;
+    let b = if x.ajustes.silencio { efeitos::para_original(mapa, b) } else { b };
+    (b - b % x.formato.bloco()).min(x.pcm.len())
+}
+
 fn tocar_de(byte: usize) {
-    let Some(x) = &a().aberta else { return };
     a().tocador = None;
-    match Tocador::tocar(x.pcm.clone(), x.formato, byte) {
+    preparar();
+    let Some(x) = &a().aberta else { return };
+    let Some((faixa, _)) = &x.faixa else { return };
+    let de = na_faixa(x, byte);
+    match Tocador::tocar(faixa.clone(), x.formato, de) {
         Some(t) => {
             a().tocador = Some(t);
             ligar_timer();
         }
         None => {
-            if byte < x.pcm.len() {
+            if de < faixa.len() {
                 avisar(&tr("Não foi possível tocar o áudio. Confira a saída de som."));
             }
         }
@@ -211,9 +380,29 @@ fn tocar_de(byte: usize) {
 
 fn posicao() -> usize {
     match (&a().tocador, &a().aberta) {
-        (Some(t), _) => t.posicao(),
+        (Some(t), Some(x)) => no_original(x, t.posicao()),
         (None, Some(x)) => x.pos,
         _ => 0,
+    }
+}
+
+/// troca um ajuste de reprodução e continua do mesmo ponto
+fn ajustar(f: impl FnOnce(&mut Ajustes)) {
+    let pos = posicao();
+    let tocando = a().tocador.as_ref().is_some_and(|t| !t.pausado);
+    a().tocador = None;
+    let Some(x) = &mut a().aberta else { return };
+    f(&mut x.ajustes);
+    x.faixa = None;
+    x.pos = pos;
+    biblioteca::guardar_ajustes(&x.arquivo, x.ajustes);
+    let arquivo = x.arquivo.clone();
+    let favorita = x.ajustes.favorita;
+    if let Some(it) = a().itens.iter_mut().find(|i| i.arquivo == arquivo) {
+        it.favorita = favorita;
+    }
+    if tocando {
+        tocar_de(pos);
     }
 }
 
@@ -264,13 +453,29 @@ fn renomear(novo: &str) {
         avisar(&tr("Já existe uma gravação com esse nome."));
         return;
     }
-    if std::fs::rename(&x.arquivo, &destino).is_err() {
+    if biblioteca::mover(&x.arquivo, &destino).is_err() {
         avisar(&tr("Não foi possível renomear a gravação."));
         return;
     }
     x.arquivo = destino.clone();
     listar();
     a().sel = a().itens.iter().position(|i| i.arquivo == destino).unwrap_or(0);
+}
+
+fn para_lixeira(caminhos: &[PathBuf]) -> bool {
+    let mut de: Vec<u16> = Vec::new();
+    for c in caminhos {
+        de.extend(c.as_os_str().to_string_lossy().encode_utf16());
+        de.push(0);
+    }
+    de.push(0);
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(de.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        ..Default::default()
+    };
+    unsafe { SHFileOperationW(&mut op) == 0 }
 }
 
 fn apagar() {
@@ -281,23 +486,250 @@ fn apagar() {
     if message_box(&cf!(tr("Apagar \"%ls\"? O arquivo vai para a Lixeira."), nome), &titulo(), MB_OKCANCEL | MB_ICONWARNING) != IDOK {
         return;
     }
-    let mut de: Vec<u16> = w(&arquivo.to_string_lossy());
-    de.extend([0, 0]);
-    let mut op = SHFILEOPSTRUCTW {
-        wFunc: FO_DELETE,
-        pFrom: PCWSTR(de.as_ptr()),
-        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
-        ..Default::default()
-    };
-    if unsafe { SHFileOperationW(&mut op) } != 0 {
+    if !para_lixeira(&biblioteca::todos(&arquivo)) {
         avisar(&tr("Não foi possível apagar a gravação."));
     }
-    let i = a().sel;
     a().aberta = None;
     listar();
-    if let Some(p) = a().itens.get(i.min(a().itens.len().saturating_sub(1))).map(|x| x.arquivo.clone()) {
-        abrir(&p);
+    abrir_primeira();
+}
+
+fn duplicar() {
+    let Some(x) = &a().aberta else { return };
+    let arquivo = x.arquivo.clone();
+    let base = arquivo.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let novo = arquivo.with_file_name(livre(&format!("{base} ({})", tr("cópia"))).file_name().unwrap_or_default());
+    if novo.exists() || biblioteca::copiar(&arquivo, &novo).is_err() {
+        avisar(&tr("Não foi possível salvar o documento."));
+        return;
     }
+    listar();
+    abrir(&novo);
+}
+
+/// "" é a raiz (só "Todas as Gravações")
+fn mover_para(pasta: &str) {
+    a().tocador = None;
+    let Some(x) = &a().aberta else { return };
+    let de = x.arquivo.clone();
+    let para = a().pasta.join(pasta).join(de.file_name().unwrap_or_default());
+    if para == de {
+        return;
+    }
+    if para.exists() {
+        avisar(&tr("Já existe uma gravação com esse nome."));
+        return;
+    }
+    if biblioteca::mover(&de, &para).is_err() {
+        avisar(&tr("Não foi possível mover a gravação."));
+        return;
+    }
+    listar();
+    abrir(&para);
+}
+
+fn ver(v: Vista) {
+    a().vista = v;
+    a().scroll = 0.0;
+    abrir_primeira();
+}
+
+fn campo_pasta(nome: String, r: RectF) {
+    field_open(r, &nome.clone(), 13.0, true, move |t, key| {
+        let novo = wav::nome_de_arquivo(&t);
+        if key == VK_ESCAPE.0 as i32 || novo.is_empty() || novo == nome || novo.starts_with('.') {
+            return;
+        }
+        let destino = a().pasta.join(&novo);
+        if destino.exists() && !novo.eq_ignore_ascii_case(&nome) {
+            avisar(&tr("Já existe uma pasta com esse nome."));
+            return;
+        }
+        a().tocador = None;
+        if std::fs::rename(a().pasta.join(&nome), destino).is_ok() {
+            listar();
+            ver(Vista::Pasta(novo));
+        }
+    });
+}
+
+fn nova_pasta() {
+    let base = tr("Nova Pasta");
+    let mut nome = base.clone();
+    let mut n = 2;
+    while a().pasta.join(&nome).exists() {
+        nome = format!("{base} {n}");
+        n += 1;
+    }
+    if std::fs::create_dir_all(a().pasta.join(&nome)).is_ok() {
+        ver(Vista::Pasta(nome.clone()));
+        campo_pasta(nome, seletor());
+    }
+}
+
+fn apagar_pasta() {
+    let Vista::Pasta(nome) = a().vista.clone() else { return };
+    if message_box(&cf!(tr("Apagar a pasta \"%ls\"? As gravações dela vão para a Lixeira."), nome.clone()), &titulo(), MB_OKCANCEL | MB_ICONWARNING) != IDOK {
+        return;
+    }
+    a().tocador = None;
+    a().aberta = None;
+    if !para_lixeira(&[a().pasta.join(&nome)]) {
+        avisar(&tr("Não foi possível apagar a gravação."));
+    }
+    listar();
+    ver(Vista::Todas);
+}
+
+/// mostra um menu no ponto do mouse; devolve o item escolhido (0: nenhum)
+fn menu(itens: &[(usize, String, bool)]) -> usize {
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return 0 };
+        for (id, texto, marcado) in itens {
+            if *id == 0 {
+                let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
+            } else {
+                append_menu(m, if *marcado { MF_CHECKED } else { MF_STRING }, *id, texto);
+            }
+        }
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, wnd(), None).0;
+        let _ = DestroyMenu(m);
+        r as usize
+    }
+}
+
+fn menu_vista() {
+    let pastas = biblioteca::pastas(&a().pasta);
+    let v = a().vista.clone();
+    let mut itens = vec![(1, tr("Todas as Gravações"), v == Vista::Todas), (2, tr("Favoritas"), v == Vista::Favoritas), (0, String::new(), false)];
+    for (i, p) in pastas.iter().enumerate() {
+        itens.push((100 + i, p.clone(), v == Vista::Pasta(p.clone())));
+    }
+    if !pastas.is_empty() {
+        itens.push((0, String::new(), false));
+    }
+    itens.push((3, tr("Nova Pasta"), false));
+    if matches!(v, Vista::Pasta(_)) {
+        itens.push((4, tr("Renomear Pasta"), false));
+        itens.push((5, tr("Apagar Pasta"), false));
+    }
+    match menu(&itens) {
+        1 => ver(Vista::Todas),
+        2 => ver(Vista::Favoritas),
+        3 => nova_pasta(),
+        4 => {
+            if let Vista::Pasta(n) = v {
+                campo_pasta(n, seletor());
+            }
+        }
+        5 => apagar_pasta(),
+        i if i >= 100 => {
+            if let Some(p) = pastas.get(i - 100) {
+                ver(Vista::Pasta(p.clone()));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// o botão direito numa gravação
+fn menu_item() {
+    let Some(x) = &a().aberta else { return };
+    let favorita = x.ajustes.favorita;
+    let pastas = biblioteca::pastas(&a().pasta);
+    let mut itens = vec![(1, tr("Favorita"), favorita), (2, tr("Duplicar"), false), (3, tr("Exportar…"), false), (0, String::new(), false)];
+    itens.push((10, cf!(tr("Mover para %ls"), tr("Todas as Gravações")), false));
+    for (i, p) in pastas.iter().enumerate() {
+        itens.push((100 + i, cf!(tr("Mover para %ls"), p.clone()), false));
+    }
+    itens.push((0, String::new(), false));
+    itens.push((4, tr("Apagar"), false));
+    match menu(&itens) {
+        1 => ajustar(|a| a.favorita = !a.favorita),
+        2 => duplicar(),
+        3 => exportar(),
+        4 => apagar(),
+        10 => mover_para(""),
+        i if i >= 100 => {
+            if let Some(p) = pastas.get(i - 100) {
+                mover_para(p);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// velocidade, pular silêncios e realçar: valem só na reprodução, a gravação não muda
+fn menu_opcoes() {
+    let Some(x) = &a().aberta else { return };
+    let aj = x.ajustes;
+    let mut itens: Vec<(usize, String, bool)> = VELOCIDADES.iter().enumerate().map(|(i, v)| (10 + i, cf!(tr("Velocidade %ls×"), v.to_string()), aj.velocidade == *v)).collect();
+    itens.push((0, String::new(), false));
+    itens.push((1, tr("Pular Silêncios"), aj.silencio));
+    itens.push((2, tr("Realçar Gravação"), aj.realce));
+    match menu(&itens) {
+        1 => ajustar(|a| a.silencio = !a.silencio),
+        2 => ajustar(|a| a.realce = !a.realce),
+        i if i >= 10 => ajustar(|a| a.velocidade = VELOCIDADES[(i - 10).min(VELOCIDADES.len() - 1)]),
+        _ => {}
+    }
+}
+
+/// mostra a transcrição; na primeira vez, pede ao Windows numa linha à parte
+fn alternar_transcricao() {
+    a().ver_texto = !a().ver_texto;
+    a().rolagem_texto = 0.0;
+    if !a().ver_texto {
+        return;
+    }
+    let Some(x) = &a().aberta else { return };
+    if x.transcricao.is_some() || !a().transcrevendo.insert(x.arquivo.clone()) {
+        return;
+    }
+    let (arquivo, h) = (x.arquivo.clone(), wnd().0 as isize);
+    std::thread::spawn(move || {
+        let t = transcrever::transcrever(&arquivo);
+        let p = Box::into_raw(Box::new((arquivo, t)));
+        unsafe {
+            if PostMessageW(HWND(h as *mut _), WM_TRANSCRITO, WPARAM(0), LPARAM(p as isize)).is_err() {
+                drop(Box::from_raw(p));
+            }
+        }
+    });
+}
+
+fn transcrito(arquivo: PathBuf, texto: Option<String>) {
+    a().transcrevendo.remove(&arquivo);
+    let Some(texto) = texto else {
+        a().ver_texto = false;
+        avisar(&tr("Não foi possível transcrever. O Windows precisa do reconhecimento de fala instalado."));
+        return;
+    };
+    // a gravação pode ter sido apagada ou renomeada enquanto isso
+    if !arquivo.exists() {
+        return;
+    }
+    let _ = std::fs::write(arquivo.with_extension("txt"), &texto);
+    if let Some(it) = a().itens.iter_mut().find(|i| i.arquivo == arquivo) {
+        it.texto = texto.to_lowercase();
+    }
+    if let Some(x) = a().aberta.as_mut().filter(|x| x.arquivo == arquivo) {
+        x.transcricao = Some(texto);
+    }
+}
+
+fn seletor() -> RectF {
+    rf(12.0, BARRA + 2.0, LADO - 12.0, BARRA + 30.0)
+}
+
+fn campo_busca(r: RectF) {
+    let q = a().busca.clone();
+    field_open(rf(r.left + 28.0, r.top, r.right - 8.0, r.bottom), &q, 13.0, false, |t, key| {
+        a().busca = if key == VK_ESCAPE.0 as i32 { String::new() } else { t };
+        a().scroll = 0.0;
+    });
 }
 
 fn exportar() {
@@ -358,33 +790,53 @@ fn paint() {
     fill(rf(0.0, 0.0, LADO, sz.height), sidebar_color(), 0.0);
     fill(rf(LADO - 0.5, 0.0, LADO, sz.height), fio, 0.0);
     let base_lista = sz.height - 84.0;
-    push_clip(rf(0.0, BARRA, LADO, base_lista));
+    // a pasta que está à vista e a busca
+    let sr = seletor();
+    let vista = match &a().vista {
+        Vista::Todas => tr("Todas as Gravações"),
+        Vista::Favoritas => tr("Favoritas"),
+        Vista::Pasta(p) => p.clone(),
+    };
+    text(&format!("{vista}  ▾"), &fmt_w(13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD), rf(sr.left + 6.0, sr.top, sr.right, sr.bottom), tinta);
+    a().hits.push((Alvo::Vista, sr));
+    let br_ = rf(12.0, BARRA + 34.0, LADO - 12.0, BARRA + 62.0);
+    fill(br_, fio, 7.0);
+    icon_search(pt(br_.left + 15.0, BARRA + 48.0), cinza, 0.8);
+    if app2d::s().field.h.0.is_null() {
+        let q = a().busca.clone();
+        text(&if q.is_empty() { tr("Buscar") } else { q.clone() }, &fmt(12.5), rf(br_.left + 28.0, br_.top, br_.right - 8.0, br_.bottom), if q.is_empty() { cinza } else { tinta });
+    }
+    a().hits.push((Alvo::Busca, br_));
+    push_clip(rf(0.0, TOPO_LISTA, LADO, base_lista));
     let nome_f = fmt_w(13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     let sub_f = fmt(11.5);
     let dir_f = fmt_wa(11.5, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING);
     let gravando = a().gravacao.as_ref().map(|g| g.arquivo.clone());
-    let mut y = BARRA + 4.0 - a().scroll;
-    for (i, it) in a().itens.iter().enumerate() {
+    let mut y = TOPO_LISTA + 2.0 - a().scroll;
+    let lista = visiveis();
+    for &i in &lista {
+        let it = &a().itens[i];
         if Some(&it.arquivo) == gravando.as_ref() {
             continue;
         }
-        if y + LINHA > BARRA && y < base_lista {
+        if y + LINHA > TOPO_LISTA && y < base_lista {
             let r = rf(8.0, y, LADO - 8.0, y + LINHA - 2.0);
             let sel = a().gravacao.is_none() && a().aberta.as_ref().is_some_and(|x| x.arquivo == it.arquivo);
             if sel {
                 fill(r, kit::destaque(), 8.0);
             }
             let (t1, t2) = if sel { (branco, rgb(255, 255, 255, 0.8)) } else { (tinta, cinza) };
-            text(&it.nome, &nome_f, rf(r.left + 10.0, y + 6.0, r.right - 8.0, y + 26.0), t1);
+            let estrela = if it.favorita { "★ " } else { "" };
+            text(&format!("{estrela}{}", it.nome), &nome_f, rf(r.left + 10.0, y + 6.0, r.right - 8.0, y + 26.0), t1);
             text(&quando(it.quando), &sub_f, rf(r.left + 10.0, y + 27.0, r.right - 60.0, y + 45.0), t2);
             text(&duracao(it.segundos), &dir_f, rf(r.right - 60.0, y + 27.0, r.right - 10.0, y + 45.0), t2);
-            a().hits.push((Alvo::Item(i), rf(r.left, r.top.max(BARRA), r.right, r.bottom.min(base_lista))));
+            a().hits.push((Alvo::Item(i), rf(r.left, r.top.max(TOPO_LISTA), r.right, r.bottom.min(base_lista))));
         }
         y += LINHA;
     }
     pop_clip();
-    if a().itens.is_empty() && a().gravacao.is_none() {
-        text(&tr("Nenhuma gravação"), &centro, rf(0.0, BARRA, LADO, base_lista), cinza);
+    if lista.is_empty() && a().gravacao.is_none() {
+        text(&tr("Nenhuma gravação"), &centro, rf(0.0, TOPO_LISTA, LADO, base_lista), cinza);
     }
     fill(rf(0.0, base_lista, LADO, base_lista + 0.5), fio, 0.0);
     let cg = pt(LADO / 2.0, sz.height - 42.0);
@@ -421,7 +873,8 @@ fn paint() {
 
     if let Some(g) = &a().gravacao {
         let pausada = g.estado.pausada.load(Ordering::SeqCst);
-        text(&g.arquivo.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), &titulo_f, rf(x0, BARRA + 4.0, x1, BARRA + 36.0), tinta);
+        let de_quem = a().substituindo.as_ref().map(|s| s.0.clone()).unwrap_or_else(|| g.arquivo.clone());
+        text(&de_quem.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), &titulo_f, rf(x0, BARRA + 4.0, x1, BARRA + 36.0), tinta);
         text(&if pausada { tr("Em pausa") } else { tr("Gravando…") }, &centro, rf(x0, BARRA + 38.0, x1, BARRA + 58.0), if pausada { cinza } else { vermelho });
         fill(onda, fundo, 12.0);
         let picos = g.estado.picos.lock().unwrap_or_else(|e| e.into_inner());
@@ -458,6 +911,21 @@ fn paint() {
             text(&quando(it.quando), &centro, rf(x0, BARRA + 38.0, x1, BARRA + 58.0), cinza);
         }
         fill(onda, fundo, 12.0);
+        if a().ver_texto {
+            let t = match &x.transcricao {
+                Some(t) if t.is_empty() => tr("Nenhuma fala reconhecida."),
+                Some(t) => t.clone(),
+                None => tr("Transcrevendo…"),
+            };
+            let f = fmt_full(14.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, true, None);
+            unsafe {
+                let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            }
+            let dentro = rf(onda.left + 14.0, onda.top + 12.0, onda.right - 14.0, onda.bottom - 12.0);
+            push_clip(dentro);
+            text(&t, &f, rf(dentro.left, dentro.top - a().rolagem_texto, dentro.right, dentro.top - a().rolagem_texto + 20000.0), tinta);
+            pop_clip();
+        }
         let total = x.pcm.len().max(1);
         let pos = posicao();
         let frac = pos as f32 / total as f32;
@@ -465,7 +933,7 @@ fn paint() {
         let barras = (((d - e) / 4.0) as usize).max(1);
         let n = x.picos.len();
         for k in 0..barras.min(n.max(1)) {
-            if n == 0 {
+            if n == 0 || a().ver_texto {
                 break;
             }
             let largura = barras.min(n);
@@ -485,9 +953,11 @@ fn paint() {
                 fill(rf(px - 3.0, onda.top, px + 3.0, onda.bottom), amarelo, 3.0);
             }
         }
-        let cx = e + frac * (d - e);
-        line(pt(cx, onda.top + 4.0), pt(cx, onda.bottom - 4.0), kit::destaque(), 2.0);
-        a().hits.push((Alvo::Onda, onda));
+        if !a().ver_texto {
+            let cx = e + frac * (d - e);
+            line(pt(cx, onda.top + 4.0), pt(cx, onda.bottom - 4.0), kit::destaque(), 2.0);
+            a().hits.push((Alvo::Onda, onda));
+        }
         let t = format!("{} / {}", duracao(x.formato.segundos(pos)), duracao(x.formato.segundos(x.pcm.len())));
         text(&t, &relogio, rf(x0, onda.bottom + 6.0, x1, onda.bottom + 56.0), tinta);
         if let Some((de, ate)) = a().corte {
@@ -505,12 +975,24 @@ fn paint() {
             a().hits.push((Alvo::SalvarCorte, r2));
         } else {
             let tocando = a().tocador.as_ref().is_some_and(|t| !t.pausado);
-            botao(meio - 72.0, 20.0, "\u{ED3C}", Alvo::Voltar15, tinta, false);
+            botao(meio - 72.0, 20.0, "", Alvo::Voltar15, tinta, false);
             botao(meio, 26.0, if tocando { "\u{E769}" } else { "\u{E768}" }, Alvo::Tocar, branco, true);
-            botao(meio + 72.0, 20.0, "\u{ED3D}", Alvo::Avancar15, tinta, false);
+            botao(meio + 72.0, 20.0, "", Alvo::Avancar15, tinta, false);
+            seta_15(pt(meio - 72.0, yb), false, tinta);
+            seta_15(pt(meio + 72.0, yb), true, tinta);
+            // substituir a partir do cursor
+            let rotulo = tr("Substituir");
+            let larg = text_w(&centro, &rotulo) + 24.0;
+            let r = rf((x1 - larg).max(meio + 100.0), yb - 16.0, (x1 - larg).max(meio + 100.0) + larg, yb + 16.0);
+            fill(r, fio, 16.0);
+            text(&rotulo, &centro, r, vermelho);
+            a().hits.push((Alvo::Substituir, r));
         }
         // barra de cima: aparar, exportar, apagar
-        for (i, (ic, alvo)) in [("\u{E74D}", Alvo::Apagar), ("\u{EDE1}", Alvo::Exportar), ("\u{E8C6}", Alvo::Aparar)].into_iter().enumerate() {
+        let favorita = x.ajustes.favorita;
+        let estrela = if favorita { "\u{E735}" } else { "\u{E734}" };
+        let botoes = [("\u{E74D}", Alvo::Apagar), ("\u{EDE1}", Alvo::Exportar), ("\u{E8C6}", Alvo::Aparar), ("\u{E9E9}", Alvo::Opcoes), (estrela, Alvo::Favorita), ("\u{E8BD}", Alvo::Transcricao)];
+        for (i, (ic, alvo)) in botoes.into_iter().enumerate() {
             let r = rf(sz.width - 44.0 - i as f32 * 40.0, 10.0, sz.width - 12.0 - i as f32 * 40.0, 42.0);
             glass_button(r, dark, false);
             text(ic, &icones, r, tinta);
@@ -521,6 +1003,23 @@ fn paint() {
         text(&tr("Clique no botão vermelho para gravar"), &centro, rf(LADO, 0.0, sz.width, sz.height), cinza);
     }
     end_paint();
+}
+
+/// a seta circular com "15" no meio
+fn seta_15(c: D2D_POINT_2F, horario: bool, cor: Cor) {
+    let r = 11.5;
+    let lado = if horario { 1.0 } else { -1.0 };
+    // o arco começa no alto e dá quase a volta toda; a ponta fica no alto
+    let ponto = |g: f32| pt(c.x + lado * r * g.sin(), c.y - r * g.cos());
+    let mut g = 0.75f32;
+    while g < std::f32::consts::TAU - 0.05 {
+        line(ponto(g), ponto((g + 0.25).min(std::f32::consts::TAU)), cor, 1.5);
+        g += 0.25;
+    }
+    let topo = ponto(0.0);
+    line(topo, pt(topo.x - lado * 4.5, topo.y - 3.5), cor, 1.5);
+    line(topo, pt(topo.x - lado * 4.5, topo.y + 3.5), cor, 1.5);
+    text("15", &fmt_wa(8.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER), rf(c.x - 10.0, c.y - 7.0, c.x + 10.0, c.y + 8.0), cor);
 }
 
 /// a fração (0..1) da onda na posição x
@@ -603,6 +1102,16 @@ fn acao(al: Alvo, r: RectF, x: f32) {
         Alvo::CancelarCorte => a().corte = None,
         Alvo::Exportar => exportar(),
         Alvo::Apagar => apagar(),
+        Alvo::Vista => {
+            if a().gravacao.is_none() {
+                menu_vista();
+            }
+        }
+        Alvo::Busca => campo_busca(r),
+        Alvo::Substituir => substituir(),
+        Alvo::Opcoes => menu_opcoes(),
+        Alvo::Favorita => ajustar(|a| a.favorita = !a.favorita),
+        Alvo::Transcricao => alternar_transcricao(),
     }
 }
 
@@ -649,7 +1158,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                                 x.pos = x.pcm.len();
                             }
                         } else {
-                            let p = t.posicao();
+                            let p = posicao();
                             if let Some(x) = &mut a().aberta {
                                 x.pos = p;
                             }
@@ -665,9 +1174,36 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 return LRESULT(0);
             }
+            WM_TRANSCRITO => {
+                let (arquivo, texto) = *Box::from_raw(l.0 as *mut (PathBuf, Option<String>));
+                transcrito(arquivo, texto);
+                invalidate();
+                return LRESULT(0);
+            }
+            WM_RBUTTONUP => {
+                let s_ = sc();
+                let (x, y) = (get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
+                if let Some((Alvo::Item(i), _)) = a().hits.iter().rev().find(|(_, r)| in_rect(r, x, y)).copied() {
+                    if a().gravacao.is_none() {
+                        if let Some(p) = a().itens.get(i).map(|x| x.arquivo.clone()) {
+                            abrir(&p);
+                            invalidate();
+                            menu_item();
+                        }
+                    }
+                }
+                invalidate();
+                return LRESULT(0);
+            }
             WM_MOUSEWHEEL => {
-                let mx = (a().itens.len() as f32 * LINHA + 8.0 - (size().height - 84.0 - BARRA)).max(0.0);
-                a().scroll = (a().scroll - wheel_delta(w_) / 120.0 * LINHA).clamp(0.0, mx);
+                let mut p = POINT { x: get_x_lparam(l), y: get_y_lparam(l) };
+                let _ = ScreenToClient(h, &mut p);
+                if (p.x as f32 / sc()) > LADO {
+                    a().rolagem_texto = (a().rolagem_texto - wheel_delta(w_) / 120.0 * 40.0).max(0.0);
+                } else {
+                    let mx = (visiveis().len() as f32 * LINHA + 8.0 - (size().height - 84.0 - TOPO_LISTA)).max(0.0);
+                    a().scroll = (a().scroll - wheel_delta(w_) / 120.0 * LINHA).clamp(0.0, mx);
+                }
                 invalidate();
                 return LRESULT(0);
             }
@@ -705,6 +1241,16 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 let k = w_.0 as u16;
                 if ctrl && k == 'N' as u16 {
                     gravar();
+                } else if ctrl && k == 'D' as u16 && a().gravacao.is_none() {
+                    duplicar();
+                } else if ctrl && k == 'F' as u16 {
+                    if let Some((_, r)) = a().hits.iter().find(|(al, _)| matches!(al, Alvo::Busca)).copied() {
+                        campo_busca(r);
+                    }
+                } else if ctrl && k == 'C' as u16 {
+                    if let Some(t) = a().aberta.as_ref().and_then(|x| x.transcricao.clone()).filter(|_| a().ver_texto) {
+                        comum::util::clipboard_set_text(h, &t);
+                    }
                 } else if ctrl && k == 'W' as u16 {
                     let _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
                 } else if k == VK_SPACE.0 {
@@ -717,26 +1263,26 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     a().corte = None;
                 } else if k == VK_DELETE.0 && a().gravacao.is_none() {
                     apagar();
-                } else if (k == VK_UP.0 || k == VK_DOWN.0) && a().gravacao.is_none() && !a().itens.is_empty() {
-                    let i = (a().sel as i32 + if k == VK_UP.0 { -1 } else { 1 }).clamp(0, a().itens.len() as i32 - 1) as usize;
-                    let p = a().itens[i].arquivo.clone();
-                    abrir(&p);
+                } else if (k == VK_UP.0 || k == VK_DOWN.0) && a().gravacao.is_none() {
+                    let lista = visiveis();
+                    if !lista.is_empty() {
+                        let atual = lista.iter().position(|&i| i == a().sel).unwrap_or(0) as i32;
+                        let i = lista[(atual + if k == VK_UP.0 { -1 } else { 1 }).clamp(0, lista.len() as i32 - 1) as usize];
+                        let p = a().itens[i].arquivo.clone();
+                        abrir(&p);
+                    }
                 }
                 invalidate();
                 return LRESULT(0);
             }
             // fechar no meio de uma gravação guarda o que foi gravado
             WM_CLOSE => {
-                if let Some(g) = a().gravacao.take() {
-                    g.terminar();
-                }
+                terminar_gravacao();
                 a().tocador = None;
                 return DefWindowProcW(h, m, w_, l);
             }
             WM_QUERYENDSESSION => {
-                if let Some(g) = a().gravacao.take() {
-                    g.terminar();
-                }
+                terminar_gravacao();
                 return LRESULT(1);
             }
             WM_DESTROY => {
@@ -767,11 +1313,22 @@ fn main() {
         onda: rf(0.0, 0.0, 1.0, 1.0),
         scroll: 0.0,
         hits: Vec::new(),
+        vista: Vista::Todas,
+        busca: String::new(),
+        substituindo: None,
+        transcrevendo: Default::default(),
+        ver_texto: false,
+        rolagem_texto: 0.0,
     });
-    listar();
-    if let Some(p) = a().itens.first().map(|x| x.arquivo.clone()) {
-        abrir(&p);
+    // uma substituição interrompida por uma queda vira uma gravação normal
+    for dir in std::iter::once(String::new()).chain(biblioteca::pastas(&a().pasta)) {
+        let sobra = a().pasta.join(dir).join(TRABALHO);
+        if sobra.exists() {
+            let _ = std::fs::rename(&sobra, sobra.with_file_name(livre(&tr("Nova Gravação")).file_name().unwrap_or_default()));
+        }
     }
+    listar();
+    abrir_primeira();
     set_bar_wanted(BARRA);
     let Some(h) = create_main("WacOSVoiceMemosJanela", &titulo(), proc_, 860, 560) else { std::process::exit(1) };
     show(h, SW_SHOWNORMAL);
