@@ -1035,6 +1035,7 @@ fn dinamico_nome(p: &str) -> String {
 /// um arquivo do LivelyInfo.json: relativo à pasta do papel ou um caminho inteiro; o caminho inteiro que não existe mais
 /// (a biblioteca mudou de lugar, a versão da Loja) vale o mesmo nome dentro da pasta do papel
 fn lively_arquivo(pasta: &str, f: &str) -> String {
+    let f = if comum::rede_de_fora(pasta, f) { f.rsplit(['\\', '/']).next().unwrap_or("") } else { f };
     let a = if f.contains(":\\") || f.contains(":/") || f.starts_with("\\\\") { f.to_string() } else { format!("{pasta}\\{}", f.replace('/', "\\")) };
     if f.is_empty() || std::path::Path::new(&a).exists() {
         return a;
@@ -1103,22 +1104,9 @@ fn projetos_lively() -> Vec<(String, String, String)> {
 }
 /// os projetos do Wallpaper Engine achados no PC (Steam Workshop e os que vêm com ele): (pasta, título, prévia)
 fn projetos_dinamicos() -> Vec<(String, String, String)> {
-    let junta = |d: &str, f: &str| format!("{d}\\{}", f.replace('/', "\\"));
+    let junta = |d: &str, f: &str| if comum::rede_de_fora(d, f) { String::new() } else { format!("{d}\\{}", f.replace('/', "\\")) };
     let mut pastas: Vec<String> = Vec::new();
-    let mut steams = vec!["C:\\Program Files (x86)\\Steam".to_string(), "C:\\Program Files\\Steam".to_string()];
-    for raiz in steams.clone() {
-        // as outras bibliotecas da Steam (outras unidades)
-        if let Ok(t) = std::fs::read_to_string(format!("{raiz}\\steamapps\\libraryfolders.vdf")) {
-            for l in t.lines() {
-                if let Some(r) = l.trim().strip_prefix("\"path\"") {
-                    let p = r.trim().trim_matches('"').replace("\\\\", "\\");
-                    if !p.is_empty() && !steams.iter().any(|s| s.eq_ignore_ascii_case(&p)) {
-                        steams.push(p);
-                    }
-                }
-            }
-        }
-    }
+    let steams = comum::bibliotecas_steam();
     let raizes: Vec<String> = steams.iter().flat_map(|s| [format!("{s}\\steamapps\\workshop\\content\\431960"), format!("{s}\\steamapps\\common\\wallpaper_engine\\projects\\myprojects")]).collect();
     for r in raizes {
         if let Ok(rd) = std::fs::read_dir(&r) {
@@ -1149,7 +1137,7 @@ const EXT_DINAMICO: [&str; 9] = ["mp4", "m4v", "webm", "mov", "mkv", "wmv", "avi
 /// Lively dentro dela (aceita a pasta da Steam, a do Wallpaper Engine, a do Workshop 431960 ou a de um projeto) e os
 /// vídeos e GIFs soltos nela (a miniatura do vídeo vem do Windows)
 fn itens_da_pasta(dir: &str) -> Vec<(String, String, String)> {
-    let junta = |d: &str, f: &str| format!("{d}\\{}", f.replace('/', "\\"));
+    let junta = |d: &str, f: &str| if comum::rede_de_fora(d, f) { String::new() } else { format!("{d}\\{}", f.replace('/', "\\")) };
     let base = dir.trim_end_matches(['\\', '/']);
     let mut raizes = vec![base.to_string()];
     for sub in ["steamapps\\workshop\\content\\431960", "workshop\\content\\431960", "content\\431960", "431960", "projects\\myprojects", "Library\\wallpapers", "wallpapers", "..\\..\\workshop\\content\\431960"] {
@@ -1190,6 +1178,37 @@ fn itens_da_pasta(dir: &str) -> Vec<(String, String, String)> {
     }
     out
 }
+/// o programa que este papel de parede abre (Wallpaper Engine "application"; app, Unity e Godot do Lively)
+fn programa_do_papel(p: &str) -> Option<String> {
+    let caminho = std::path::Path::new(p);
+    let nome = caminho.file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let dir = if nome == "project.json" || nome == "livelyinfo.json" { caminho.parent()?.to_string_lossy().into_owned() } else if caminho.is_dir() { p.trim_end_matches(['\\', '/']).to_string() } else { return None };
+    let e_exe = |f: &str| f.to_lowercase().ends_with(".exe");
+    if let Some(v) = ler_json(&format!("{dir}\\project.json")) {
+        let f = v["file"].as_str().unwrap_or("");
+        return (v["type"].as_str().unwrap_or("").eq_ignore_ascii_case("application") && e_exe(f)).then(|| format!("{dir}\\{}", f.replace('/', "\\")));
+    }
+    let v = ler_json(&format!("{dir}\\LivelyInfo.json"))?;
+    let f = v["FileName"].as_str().or_else(|| v["filename"].as_str()).unwrap_or("");
+    let tipo = v["Type"].as_i64().or_else(|| v["type"].as_i64()).unwrap_or(-1);
+    (matches!(tipo, 0 | 5 | 6 | 9) && e_exe(f)).then(|| lively_arquivo(&dir, f))
+}
+/// escolhe o papel dinâmico. Um que abre um programa pede confirmação na primeira vez (W4)
+fn escolher_dinamico(p: &str) {
+    if let Some(exe) = programa_do_papel(p) {
+        let aceitos = setting("papel_dinamico_programas", "");
+        if !aceitos.split('|').any(|a| a.eq_ignore_ascii_case(&exe)) {
+            let texto = format!("{}\n\n{exe}", tr("Este papel de parede abre um programa. Programas podem fazer qualquer coisa no seu PC. Abrir mesmo assim?"));
+            if !crate::w_comum::confirma("Papel de Parede Dinâmico", &texto) {
+                return;
+            }
+            set_setting("papel_dinamico_programas", &if aceitos.is_empty() { exe } else { format!("{aceitos}|{exe}") });
+        }
+    }
+    let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    set_setting("papel_dinamico_escolha", &agora.to_string());
+    set_setting("papel_dinamico", p);
+}
 fn dinamico_arquivo() {
     unsafe {
         if let Ok(d) = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_ALL) {
@@ -1199,8 +1218,9 @@ fn dinamico_arquivo() {
             if d.Show(window()).is_ok() {
                 if let Ok(it) = d.GetResult() {
                     if let Ok(p) = it.GetDisplayName(SIGDN_FILESYSPATH) {
-                        set_setting("papel_dinamico", &from_w(p.as_wide()));
+                        let arq = from_w(p.as_wide());
                         CoTaskMemFree(Some(p.0 as *const c_void));
+                        escolher_dinamico(&arq);
                     }
                 }
             }
@@ -1222,7 +1242,7 @@ fn dinamico_pasta() {
                         CoTaskMemFree(Some(p.0 as *const c_void));
                         if e_projeto(&dir) || itens_da_pasta(&dir).is_empty() {
                             // um projeto só (ou nada para listar): vira o papel dinâmico na hora
-                            set_setting("papel_dinamico", &dir);
+                            escolher_dinamico(&dir);
                         } else {
                             // a pasta do Wallpaper Engine ou de vídeos: uma seção na grade para escolher
                             let mut v = pastas_dinamicas();
@@ -2152,7 +2172,7 @@ pub fn fundo() -> Page {
                 return;
             }
             if let Some(dir) = items[i].path.strip_prefix("*dinamico*") {
-                set_setting("papel_dinamico", dir);
+                escolher_dinamico(dir);
                 rebuild();
                 return;
             }
@@ -2922,13 +2942,21 @@ pub fn experimental() -> Page {
                     rebuild();
                     return;
                 }
-                let script = format!("{pa}\\{}", if on { "instalar.ps1" } else { "desinstalar.ps1" });
+                // o script roda como administrador, e a pasta do WacOS é gravável por qualquer programa do usuário: só roda
+                // uma cópia em Arquivos de Programas cujos arquivos batem com os do pacote que este programa foi compilado
+                let Some(arquivos) = AUTHUX_ARQUIVOS.and_then(manifesto_authux) else {
+                    app2d::message_box(&comum::idioma::tr_pick("Esta versão não traz a lista de conferência dos arquivos da tela de bloqueio do Mac, então nada é executado como administrador. Para voltar à tela do Windows: Menu Iniciar > AuthUX > Tela de logon padrão do Windows.", "This build has no checksum list for the Mac lock screen files, so nothing is run as administrator. To go back to the Windows screen: Start menu > AuthUX > the default Windows logon screen."), &tr("Tela de bloqueio do Mac"), MB_OK | MB_ICONWARNING);
+                    rebuild();
+                    return;
+                };
+                let comando = script_authux(&pa, &arquivos, if on { "instalar.ps1" } else { "desinstalar.ps1" });
                 // issue #543: o instalador recusava a versão do Windows (código 2) e a janela fechava sem dizer o porquê.
                 // Agora o código de saída é lido e, se não for 0, o fim do C:\AuthUX-backup\install.log aparece num aviso
                 std::thread::spawn(move || unsafe {
                     use comum::windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
                     use comum::windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
-                    let args = wz(&format!("-NoProfile -ExecutionPolicy Bypass -File \"{script}\""));
+                    // sem -NonInteractive nem janela escondida: o instalador mostra o andamento
+                    let args = wz(&crate::w_comum::ps_encoded(&comando).replace("-NonInteractive ", "").replace("-WindowStyle Hidden ", ""));
                     let mut sei = SHELLEXECUTEINFOW { cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_NOCLOSEPROCESS, lpVerb: w!("runas"), lpFile: w!("powershell.exe"), lpParameters: pc(&args), nShow: SW_SHOWNORMAL.0, ..Default::default() };
                     if ShellExecuteExW(&mut sei).is_err() || sei.hProcess.is_invalid() {
                         return; // UAC recusado: nada mudou
@@ -2938,6 +2966,12 @@ pub fn experimental() -> Page {
                     let _ = GetExitCodeProcess(sei.hProcess, &mut code);
                     let _ = CloseHandle(sei.hProcess);
                     if code == 0 {
+                        return;
+                    }
+                    if code == AUTHUX_ADULTERADO || code == AUTHUX_COPIA_FALHOU {
+                        let t = wz(&comum::idioma::tr_pick("Os arquivos da tela de bloqueio do Mac na pasta do WacOS não conferem com os do pacote, ou não puderam ser copiados. Nada foi executado. Reinstale o WacOS.", "The Mac lock screen files in the WacOS folder do not match the ones in the package, or could not be copied. Nothing was run. Reinstall WacOS."));
+                        let c = wz(&tr("Tela de bloqueio do Mac"));
+                        MessageBoxW(None, pc(&t), pc(&c), MB_OK | MB_ICONWARNING | MB_TOPMOST);
                         return;
                     }
                     let log = std::fs::read("C:\\AuthUX-backup\\install.log").map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
@@ -2975,6 +3009,16 @@ pub fn experimental() -> Page {
         ];
         p.groups.push(g(vec![lock, note(&atalhos_authux()), note(&tr("Feita sobre o AuthUX, projeto de código aberto da World Windows Federation e seus contribuidores (GPL-3.0), baseado no ConsoleLogon. O código-fonte vem junto de cada versão do WacOS no GitLab."))], "Tela de Bloqueio", ""));
         p.groups.push(g(fundo, "", ""));
+        // o que o Shell manda para a tela do Mac (bloqueio_midia.rs)
+        let musica = toggle(&comum::idioma::tr_pick("Mostrar a música na tela de bloqueio", "Show music on the lock screen"), || setting("bloqueio_musica", "1") != "0", |v| {
+            set_setting("bloqueio_musica", if v { "1" } else { "0" });
+            rebuild();
+        }, &comum::idioma::tr_pick("Título, capa, saída de som e controles de reprodução, visíveis sem desbloquear.", "Title, cover, sound output and playback controls, visible without unlocking."));
+        let capa = toggle(&comum::idioma::tr_pick("Capa animada na tela de bloqueio", "Animated cover on the lock screen"), || setting("bloqueio_capa_animada", "1") != "0", |v| {
+            set_setting("bloqueio_capa_animada", if v { "1" } else { "0" });
+            rebuild();
+        }, &comum::idioma::tr_pick("Procura e baixa o vídeo da capa nos sites da Apple. Só com a tela do Mac instalada.", "Looks up and downloads the cover video from Apple's sites. Only when the Mac screen is installed."));
+        p.groups.push(g(vec![musica, capa], "", ""));
     }
     // BETA-TEST (27/11/2026): trocar entre o WacOS do C++ e a edição em Rust (WacOSTroca.exe). Aqui é a edição em Rust:
     // a opção aparece ligada, e desligá-la volta para o C++ (só se o C++ estiver instalado)
@@ -3119,6 +3163,52 @@ fn _uso() {
     let _ = push;
 }
 
+/// "caminho|sha256;…" dos arquivos de tools\authux, gravado pelo build-rust.ps1 na compilação
+const AUTHUX_ARQUIVOS: Option<&str> = option_env!("WACOS_AUTHUX_HASHES");
+const AUTHUX_ADULTERADO: u32 = 90;
+const AUTHUX_COPIA_FALHOU: u32 = 91;
+
+/// só caminhos relativos para dentro da pasta, com um SHA-256 cada; os dois scripts têm de estar na lista
+fn manifesto_authux(s: &str) -> Option<Vec<(&str, &str)>> {
+    let mut r = Vec::new();
+    for item in s.split(';').filter(|i| !i.is_empty()) {
+        let (caminho, hash) = item.split_once('|')?;
+        let dentro = !caminho.contains(':') && !caminho.starts_with(['\\', '/']) && !caminho.split(['\\', '/']).any(|p| p == "..");
+        if caminho.is_empty() || !dentro || hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        r.push((caminho, hash));
+    }
+    ["instalar.ps1", "desinstalar.ps1"].iter().all(|s| r.iter().any(|(c, _)| c.eq_ignore_ascii_case(s))).then_some(r)
+}
+
+/// o comando que roda como administrador: copia os arquivos da lista para Arquivos de Programas (só o administrador
+/// grava lá), confere o SHA-256 de cada CÓPIA e só então roda o script de lá
+fn script_authux(origem: &str, arquivos: &[(&str, &str)], script: &str) -> String {
+    let lista: String = arquivos.iter().map(|(c, h)| format!("'{}'='{h}';", comum::ps::aspas(c))).collect();
+    format!(
+        "$ErrorActionPreference='Stop'\n\
+         $env:PSModulePath=\"$PSHOME\\Modules\"\n\
+         try {{\n\
+           $de='{}'\n\
+           $para=Join-Path $env:ProgramFiles 'WacOS-AuthUX'\n\
+           if (Test-Path -LiteralPath $para) {{ Remove-Item -LiteralPath $para -Recurse -Force }}\n\
+           New-Item -ItemType Directory -Path $para | Out-Null\n\
+           $sha=[Security.Cryptography.SHA256]::Create()\n\
+           foreach ($a in @{{{lista}}}.GetEnumerator()) {{\n\
+             $copia=Join-Path $para $a.Key\n\
+             New-Item -ItemType Directory -Force -Path (Split-Path $copia) | Out-Null\n\
+             Copy-Item -LiteralPath (Join-Path $de $a.Key) -Destination $copia\n\
+             $h=[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($copia))).Replace('-','')\n\
+             if ($h -ne $a.Value) {{ Remove-Item -LiteralPath $para -Recurse -Force; exit {AUTHUX_ADULTERADO} }}\n\
+           }}\n\
+         }} catch {{ exit {AUTHUX_COPIA_FALHOU} }}\n\
+         & \"$PSHOME\\powershell.exe\" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $para '{script}')\n\
+         exit $LASTEXITCODE\n",
+        comum::ps::aspas(origem)
+    )
+}
+
 /// o AuthUX está instalado: a tela de logon do Windows aponta para ele (HKLM ... LogonUX, DllPath)
 fn authux_instalado() -> bool {
     use comum::windows::Win32::System::Registry::*;
@@ -3149,7 +3239,7 @@ fn papel_bloqueio(src: Option<String>) {
     let corpo = match &src {
         Some(f) => format!(
             "New-Item -ItemType Directory -Force '{dir}' | Out-Null\r\nCopy-Item -LiteralPath '{}' '{dir}\\personalizado.jpg' -Force\r\nRemove-Item '{dir}\\personalizado.mp4' -Force -ErrorAction SilentlyContinue\r\n",
-            f.replace('\'', "''")
+            comum::ps::aspas(f)
         ),
         None => format!("Remove-Item '{dir}\\personalizado.jpg', '{dir}\\personalizado.mp4' -Force -ErrorAction SilentlyContinue\r\n"),
     };
@@ -3226,4 +3316,30 @@ pub fn velocidade_animacoes() -> Row {
     r.slider_readout = Some(std::rc::Rc::new(|v: f32| format!("{}×", format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').replace('.', if matches!(comum::idioma::code(), "en" | "ja" | "ko" | "zh" | "zh_tw") { "." } else { "," }))));
     r.enabled = setting("reduzir_movimento", "0") != "1";
     r
+}
+
+#[cfg(test)]
+mod testes_authux {
+    use super::{manifesto_authux, script_authux};
+
+    #[test]
+    fn manifesto_so_aceita_arquivos_de_dentro_da_pasta() {
+        let h = "a".repeat(64);
+        let ok = format!("instalar.ps1|{h};desinstalar.ps1|{h};sub\\x.dll|{h}");
+        assert_eq!(manifesto_authux(&ok).map(|m| m.len()), Some(3));
+        assert!(manifesto_authux("").is_none());
+        assert!(manifesto_authux(&format!("instalar.ps1|{h}")).is_none());
+        for ruim in ["..\\x", "C:\\x", "\\x", ""] {
+            assert!(manifesto_authux(&format!("{ok};{ruim}|{h}")).is_none(), "{ruim}");
+        }
+        assert!(manifesto_authux(&format!("{ok};y|123")).is_none());
+    }
+
+    #[test]
+    fn o_script_elevado_roda_a_copia_conferida() {
+        let s = script_authux("C:\\Users\\O\u{2019}Brien\\authux", &[("instalar.ps1", "AB")], "instalar.ps1");
+        assert!(s.contains("$de='C:\\Users\\O\u{2019}\u{2019}Brien\\authux'"));
+        assert!(s.contains("@{'instalar.ps1'='AB';}"));
+        assert!(s.contains("-File (Join-Path $para 'instalar.ps1')"));
+    }
 }
