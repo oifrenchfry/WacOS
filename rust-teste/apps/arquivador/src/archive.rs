@@ -488,12 +488,13 @@ fn run_rar<T>(
         let diagnostic = errors.join().map_err(|_| invalid())?;
         cancelled(cancel)?;
         let message = String::from_utf8_lossy(&diagnostic).to_ascii_lowercase();
-        // com a senha errada vinda da entrada, o UnRAR pede outra, chega ao fim dela e sai com 255 (ou avisa no erro)
+        // com a senha errada vinda da entrada, o UnRAR pede outra e chega ao fim dela: no Windows sai com 12 (erro de
+        // leitura), no Linux com 255, e com -inul não escreve nada
         if kind == RarKind::Rar && status.code() == Some(11)
             || kind == RarKind::Rar
                 && piped
                 && !status.success()
-                && (status.code() == Some(255) || message.contains("incorrect"))
+                && (matches!(status.code(), Some(12 | 255)) || message.contains("incorrect"))
             || kind == RarKind::Seven
                 && (message.contains("wrong password")
                     || message.contains("encrypted archive")
@@ -1379,8 +1380,6 @@ mod tests {
             cases.push((RarKind::Rar, unrar, make(rar, &["a", "-idq", "-psecret 1"], "d.rar")?));
             cases.push((RarKind::Rar, unrar, make(rar, &["a", "-idq", "-hpsecret 1"], "h.rar")?));
         }
-        // todas as falhas de uma vez, com o que o programa respondeu: cada rodada do CI demora
-        let mut failures = Vec::new();
         for (kind, program, file) in cases {
             let what = file.display();
             let (list, extract): (&[&str], &[&str]) = if kind == RarKind::Rar {
@@ -1399,39 +1398,13 @@ mod tests {
             let bytes = run_rar(program, kind, extract, &file, Some("a.txt"), "secret 1", &cancel, read)?;
             assert_eq!(bytes, b"hello", "{what}");
             let wrong = run_rar(program, kind, extract, &file, Some("a.txt"), "wrong", &cancel, read);
-            if wrong.as_ref().is_err_and(|e| password_error(e.as_ref())) {
-                continue;
+            assert!(wrong.is_err_and(|e| password_error(e.as_ref())), "{what}: wrong password");
+            // com os nomes cifrados a senha errada já aparece na lista
+            if file.file_stem().is_some_and(|n| n == "h") {
+                let wrong = run_rar(program, kind, list, &file, None, "wrong", &cancel, read);
+                assert!(wrong.is_err_and(|e| password_error(e.as_ref())), "{what}: wrong password in the list");
             }
-            let mut seen = vec![match &wrong {
-                Ok(bytes) => format!("wrong password gave Ok with {} bytes", bytes.len()),
-                Err(e) => format!("wrong password gave: {e}"),
-            }];
-            if kind == RarKind::Rar {
-                for args in [
-                    &["p", "-inul", "-cfg-", "--"][..],
-                    &["p", "-cfg-", "--"],
-                    &["p", "-inul", "-cfg-", "-pwrong", "--"],
-                ] {
-                    use std::process::Stdio;
-                    let mut child = Command::new(program)
-                        .args(args)
-                        .arg(&file)
-                        .arg("a.txt")
-                        .stdin(Stdio::piped())
-                        .stdout(Stdio::piped())
-                        .stderr(Stdio::piped())
-                        .spawn()?;
-                    if let Some(mut input) = child.stdin.take() {
-                        let _ = input.write_all(b"wrong\n");
-                    }
-                    let out = child.wait_with_output()?;
-                    let tail: String = String::from_utf8_lossy(&out.stderr).chars().take(160).collect();
-                    seen.push(format!("{args:?} -> code {:?}, {} bytes, stderr {tail:?}", out.status.code(), out.stdout.len()));
-                }
-            }
-            failures.push(format!("{what}: {}", seen.join(" ; ")));
         }
-        assert!(failures.is_empty(), "{}", failures.join(" || "));
         Ok(())
     }
 
