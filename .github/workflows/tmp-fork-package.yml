@@ -1,0 +1,137 @@
+# Temporary: packages the fork's main as an install-over-your-copy test build. Lives only on this branch.
+name: tmp-fork-package
+
+on:
+  push:
+    branches: [claude/project-thread-kfh064]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kit
+      - uses: actions/checkout@v4
+        with:
+          ref: 4c280305c90a7950681259622928d21d809a7b6a
+          path: src
+
+      - name: Rust targets
+        run: rustup target add i686-pc-windows-msvc
+
+      - name: Build and assemble
+        shell: powershell
+        run: |
+          $src = "$env:GITHUB_WORKSPACE\src"
+          $sha = git -C $src rev-parse --short=7 HEAD
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$src\rust-teste\build-rust.ps1" -Unica -Versao "fork-$sha"
+          if ($LASTEXITCODE -ne 0) { throw 'build-rust.ps1 failed' }
+          $dist = "$src\rust-teste\dist\WacOS-Unica"
+          $pkg = "$env:GITHUB_WORKSPACE\pkg"
+          robocopy $dist $pkg /E /XD ferramentas /NFL /NDL /NJH /NJS /NP | Out-Null
+          if ($LASTEXITCODE -ge 8) { throw 'copy failed' }
+          New-Item -ItemType Directory -Force "$pkg\tools" | Out-Null
+          foreach ($s in 'icones-sistema.ps1', 'icones-sistema-extra.ps1', 'dialogo-ligar.ps1', 'dialogo-desligar.ps1', 'musica-registrar.ps1', 'quicktime-registrar.ps1', 'atualizar-github.ps1', 'baixar-apple.ps1') {
+            Copy-Item "$src\tools\$s" "$pkg\tools\"
+          }
+          Copy-Item "$src\instalador\instalar.ps1", "$src\instalador\desinstalar.ps1" $pkg
+          Copy-Item "$src\LICENSE" "$pkg\LICENSE.txt"
+          Copy-Item "$env:GITHUB_WORKSPACE\kit\.github\fork-build\*" $pkg
+          Get-ChildItem "$pkg\bin" -File | ForEach-Object { $_.Name } | Out-String | Write-Host
+          $count = (Get-ChildItem "$pkg\bin" -Filter 'WacOS*.exe').Count
+          Write-Output "::notice::fork-$sha, $count programs, $([math]::Round((Get-ChildItem $pkg -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB"
+          exit 0
+
+      # the build installed on the PC now (main 2291817), to check installing this one over it
+      - uses: actions/download-artifact@v4
+        with:
+          name: WacOS-test-build
+          run-id: 51391855431
+          github-token: ${{ github.token }}
+          path: previous
+
+      # original copy, then the earlier test build over it, then this one over that; then go back, and compare every file
+      - name: Test install and go back
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = "$env:GITHUB_WORKSPACE\pkg"
+          $dest = "$env:LOCALAPPDATA\Programs\WacOS"
+          function Snapshot { Get-ChildItem $dest -Recurse -File | Where-Object { $_.Extension -ne '.log' -and $_.FullName -notlike '*\bin\janelas\*' -and $_.Name -notlike '*.em-uso-*' } | ForEach-Object { '{0} {1}' -f $_.FullName.Substring($dest.Length), (Get-FileHash $_.FullName).Hash } | Sort-Object }
+          foreach ($d in 'bin', 'icones', 'tools') { robocopy "$pkg\$d" "$dest\$d" /E /NFL /NDL /NJH /NJS /NP | Out-Null }
+          Add-Content "$dest\bin\WacOSShell.exe" 'older copy' -Encoding Ascii
+          foreach ($d in 'WacOSGancho.dll', 'DialogoMac.dll') { Add-Content "$dest\bin\$d" 'older copy' -Encoding Ascii }
+          Set-Content "$dest\bin\versao.txt" 'build-72'
+          Set-Content "$dest\bin\only-in-old.txt" 'x'
+          $old = Snapshot
+          Start-Process "$dest\bin\WacOSShell.exe" -WorkingDirectory "$dest\bin"
+          Start-Sleep 25
+          if (-not (Get-Process WacOSShell -ErrorAction SilentlyContinue)) { throw 'the original copy did not start on the runner' }
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$env:GITHUB_WORKSPACE\previous\fork-install.ps1"
+          if ($LASTEXITCODE -ne 0) { throw 'installing the earlier test build failed' }
+          Start-Sleep 30
+          if (-not (Get-Process WacOSShell -ErrorAction SilentlyContinue)) { throw 'the earlier test build did not start' }
+          $had = Get-Content "$dest\bin\versao.txt" -TotalCount 1
+          Write-Output "::notice::earlier test build installed first: $had"
+
+          # the case that stopped on a real PC: a Finder window is open while installing
+          function Open-Finder {
+            if (-not (Get-Process WacOSShell -ErrorAction SilentlyContinue)) { Start-Process "$dest\bin\WacOSShell.exe" -WorkingDirectory "$dest\bin"; Start-Sleep 25 }
+            Start-Process "$dest\bin\WacOSFinder.exe" -ArgumentList 'C:\Windows'
+            Start-Sleep 12
+            $w = @(Get-Process WacOSFinder -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
+            if (-not $w) { Write-Output '::error::no Finder window opened on the runner'; exit 1 }
+          }
+          # another program holding one of the DLLs, as happened on the same PC
+          Set-Content "$env:TEMP\hold.ps1" @"
+          param([string]`$dll)
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] public static extern System.IntPtr LoadLibraryEx(string f, System.IntPtr h, uint flags);'
+          if ([W.K]::LoadLibraryEx(`$dll, [IntPtr]::Zero, 1) -eq [IntPtr]::Zero) { exit 1 }
+          Start-Sleep 900
+          "@
+          function Hold($name) {
+            $h = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$env:TEMP\hold.ps1", "$dest\bin\$name" -PassThru -WindowStyle Hidden
+            Start-Sleep 6
+            if ($h.HasExited) { Write-Output "::error::could not hold $name"; exit 1 }
+            $h
+          }
+          $held = Hold 'WacOSGancho.dll'
+          Open-Finder
+
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$pkg\fork-install.ps1"
+          if ($LASTEXITCODE -ne 0) { throw 'install failed' }
+          Start-Sleep 45
+          $p = Get-Process WacOSShell -ErrorAction SilentlyContinue
+          if (-not $p) { throw 'the new WacOSShell is not running after 45 s' }
+          $v = Get-Content "$dest\bin\versao.txt" -TotalCount 1
+          if (-not $v.StartsWith('fork-') -or $v -eq $had) { throw "version is $v" }
+          if ((Get-FileHash "$dest\bin\WacOSShell.exe").Hash -ne (Get-FileHash "$pkg\bin\WacOSShell.exe").Hash) { throw 'shell was not replaced' }
+          Write-Output "::notice::installed $v, shell running after 45 s"
+          if ($held.HasExited) { Write-Output '::error::the program holding the DLL was stopped'; exit 1 }
+
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$dest\tools\atualizar-github.ps1" -Verificar -Saida "$env:TEMP\check.txt" -Bin "$dest\bin"
+          Write-Output "::notice::update check: $((Get-Content "$env:TEMP\check.txt") -join ' | ')"
+
+          $held2 = Hold 'DialogoMac.dll'
+          Open-Finder
+          $ErrorActionPreference = 'Continue'
+          $out = & powershell -NoProfile -ExecutionPolicy Bypass -File "$pkg\fork-goback.ps1" *>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::go back said: $($out.Trim() -replace "`r?`n", '%0A')"; exit 1 }
+          $back = Snapshot
+          $diff = Compare-Object $old $back
+          if ($diff) { Write-Output "::error::go back left $(@($diff).Count) differences:%0A$(($diff | Select-Object -First 12 | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join '%0A')"; exit 1 }
+          Write-Output "::notice::go back restored all $($old.Count) files exactly"
+          Get-Process WacOS* -ErrorAction SilentlyContinue | Stop-Process -Force
+          Stop-Process -Id $held.Id, $held2.Id -Force -ErrorAction SilentlyContinue
+          exit 0
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WacOS-test-build
+          path: pkg
+          retention-days: 3
