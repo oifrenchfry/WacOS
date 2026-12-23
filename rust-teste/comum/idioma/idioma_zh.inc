@@ -690,6 +690,8 @@
 { L"Desconhecido", L"未知" },
 // Ajustes de acessibilidade
 { L"Motor", L"动作辅助" },
+// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
+{ L"Motor|Engine", L"引擎" },
 { L"Mais ajustes do Windows…", L"更多 Windows 设置…" },
 { L"Efeitos de transparência", L"透明效果" },
 { L"Sempre mostrar barras de rolagem", L"始终显示滚动条" },
@@ -1580,5 +1582,3 @@
 { L"Onde usar", L"使用位置" },
 { L"Como no macOS", L"与 macOS 相同" },
 { L"Em tudo", L"全部" },
-// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
-{ L"Motor|Engine", L"引擎" },

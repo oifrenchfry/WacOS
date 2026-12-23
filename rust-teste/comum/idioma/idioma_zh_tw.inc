@@ -1028,6 +1028,8 @@
 { L"Inferior Esquerdo", L"左下" },
 { L"Inferior Direito", L"右下" },
 { L"Motor", L"動作輔助" },
+// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
+{ L"Motor|Engine", L"引擎" },
 { L"Nada", L"無" },
 { L"Central de Notificações", L"通知中心" },
 { L"Descansar a Tela", L"啟動螢幕保護程式" },
@@ -3593,5 +3595,3 @@
 { L"Onde usar", L"使用位置" },
 { L"Como no macOS", L"與 macOS 相同" },
 { L"Em tudo", L"全部" },
-// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
-{ L"Motor|Engine", L"引擎" },

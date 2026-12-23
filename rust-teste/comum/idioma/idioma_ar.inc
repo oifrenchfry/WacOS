@@ -717,6 +717,8 @@
 { L"Indisponível", L"غير متاح" },
 { L"Desconhecido", L"غير معروف" },
 { L"Motor", L"المحرك" },
+// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
+{ L"Motor|Engine", L"المحرك" },
 { L"Mais ajustes do Windows…", L"المزيد من إعدادات Windows…" },
 { L"Efeitos de transparência", L"تأثيرات الشفافية" },
 { L"Sempre mostrar barras de rolagem", L"إظهار أشرطة التمرير دائمًا" },
@@ -1718,5 +1720,3 @@
 { L"Onde usar", L"مكان الاستخدام" },
 { L"Como no macOS", L"كما في macOS" },
 { L"Em tudo", L"في كل مكان" },
-// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
-{ L"Motor|Engine", L"المحرك" },

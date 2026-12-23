@@ -1038,6 +1038,8 @@
 { L"Inferior Esquerdo", L"Vľavo dole" },
 { L"Inferior Direito", L"Vpravo dole" },
 { L"Motor", L"Motor" },
+// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
+{ L"Motor|Engine", L"Modul" },
 { L"Nada", L"Žiadne" },
 { L"Central de Notificações", L"Centrum hlásení" },
 { L"Descansar a Tela", L"Spustiť šetrič obrazovky" },
@@ -3221,5 +3223,3 @@
 { L"Onde usar", L"Kde použiť" },
 { L"Como no macOS", L"Ako v macOS" },
 { L"Em tudo", L"Všade" },
-// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
-{ L"Motor|Engine", L"Modul" },

@@ -526,6 +526,8 @@
 { L"Desconhecido", L"알 수 없음" },
 // Ajustes de acessibilidade
 { L"Motor", L"운동 기능" },
+// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
+{ L"Motor|Engine", L"엔진" },
 { L"Mais ajustes do Windows…", L"추가 Windows 설정…" },
 { L"Efeitos de transparência", L"투명 효과" },
 { L"Sempre mostrar barras de rolagem", L"스크롤 막대 항상 표시" },
@@ -1439,5 +1441,3 @@
 { L"Onde usar", L"사용 위치" },
 { L"Como no macOS", L"macOS처럼" },
 { L"Em tudo", L"모든 곳" },
-// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
-{ L"Motor|Engine", L"엔진" },

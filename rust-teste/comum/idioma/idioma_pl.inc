@@ -526,6 +526,8 @@
 { L"Desconhecido", L"Nieznany" },
 // Ajustes de acessibilidade
 { L"Motor", L"Sprawność ruchowa" },
+// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
+{ L"Motor|Engine", L"Silnik" },
 { L"Mais ajustes do Windows…", L"Więcej ustawień systemu Windows…" },
 { L"Efeitos de transparência", L"Efekty przezroczystości" },
 { L"Sempre mostrar barras de rolagem", L"Zawsze pokazuj paski przewijania" },
@@ -1439,5 +1441,3 @@
 { L"Onde usar", L"Gdzie używać" },
 { L"Como no macOS", L"Jak w macOS" },
 { L"Em tudo", L"Wszędzie" },
-// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
-{ L"Motor|Engine", L"Silnik" },

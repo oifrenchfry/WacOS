@@ -492,6 +492,8 @@
 // Sugestões do Discord (04/12/2026)
 // Ajustes de acessibilidade
 { L"Motor", L"Vận động" },
+// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
+{ L"Motor|Engine", L"Bộ máy" },
 { L"Mais ajustes do Windows…", L"Thêm cài đặt Windows…" },
 { L"Efeitos de transparência", L"Hiệu ứng trong suốt" },
 { L"Sempre mostrar barras de rolagem", L"Luôn hiện thanh cuộn" },
@@ -1380,5 +1382,3 @@
 { L"Onde usar", L"Dùng ở đâu" },
 { L"Como no macOS", L"Như macOS" },
 { L"Em tudo", L"Mọi nơi" },
-// Monitor de Atividade, aba GPU: a coluna "Motor" (engine), não a seção Motor de Acessibilidade
-{ L"Motor|Engine", L"Bộ máy" },
