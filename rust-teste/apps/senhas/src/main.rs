@@ -28,6 +28,7 @@ const WM_FIELDLOST: u32 = WM_APP + 77;
 /// a resposta do Windows Hello está em `HELLO` (a mensagem sozinha não destranca nada)
 const WM_HELLO: u32 = WM_APP + 80;
 const WM_PROXIMO: u32 = WM_APP + 81;
+const WM_OUTRA_VEZ: u32 = WM_APP + 82;
 const WM_WTSSESSION: u32 = 0x02B1;
 const WTS_LOCK: usize = 0x7;
 const T_OCIOSO: usize = 1;
@@ -343,6 +344,8 @@ fn conferir_conta(senha: &str) {
         aberto();
     } else {
         a().conta_errada = true;
+        // o campo volta, vazio, para tentar de novo
+        post(wnd(), WM_OUTRA_VEZ, 0, 0);
         invalidate();
     }
 }
@@ -915,6 +918,13 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                         }
                     }
                     invalidate();
+                }
+                return LRESULT(0);
+            }
+            WM_OUTRA_VEZ => {
+                if a().estado == Estado::PedeConta && app2d::s().field.h.0.is_null() {
+                    paint();
+                    abrir_conta();
                 }
                 return LRESULT(0);
             }
