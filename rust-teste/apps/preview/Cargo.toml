@@ -12,3 +12,5 @@ path = "src/main.rs"
 
 [dependencies]
 comum = { package = "wacos-comum", path = "../../comum" }
+# páginas, formulários: o Windows.Data.Pdf só desenha; quem grava o PDF é o lopdf (MIT)
+lopdf = { version = "0.48", default-features = false }

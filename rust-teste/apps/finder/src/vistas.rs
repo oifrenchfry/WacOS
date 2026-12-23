@@ -811,6 +811,7 @@ pub fn start_rename(i: i32) {
         _ => nu.len() as i32,
     };
     s().rename.select(0, end); // nome sem extensão
+    crate::sugestoes::pedir(i as usize);
     s().caret_on = true;
     crate::set_timer(crate::T_CARET, 530);
     crate::invalidate();

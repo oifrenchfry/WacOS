@@ -50,6 +50,8 @@ mod rede; // Conectar ao Servidor, a visão Rede e os compartilhamentos
 mod rodape;
 mod search;
 mod shellmenu;
+mod sugestao; // "Sugerir nomes de arquivo": as regras
+mod sugestoes; // e a caixinha embaixo do nome
 mod tags;
 mod thumbs;
 mod vistas;
@@ -680,6 +682,7 @@ unsafe fn render_gfx(dc: &ID2D1DeviceContext) -> Result<()> {
     painel::draw_tab_bar(&rt, &pal, &b);
     painel::draw_scope_bar(&rt, &pal, &b);
     painel::draw_trash_bar(&rt, &pal, &b);
+    sugestoes::desenhar(&rt, &pal, &b);
     if s().view_opts {
         opcoes::draw_view_options(&rt, &pal, &b);
     }
@@ -797,6 +800,7 @@ unsafe fn render(rt: &ID2D1RenderTarget) {
     painel::draw_tab_bar(rt, &pal, &b);
     painel::draw_scope_bar(rt, &pal, &b);
     painel::draw_trash_bar(rt, &pal, &b);
+    sugestoes::desenhar(rt, &pal, &b);
     if s().view_opts {
         opcoes::draw_view_options(rt, &pal, &b);
     }
@@ -978,6 +982,7 @@ fn handle_key(mut vk: u16, lparam: isize) -> bool {
         match v {
             VK_RETURN | VK_TAB => vistas::end_rename(true),
             VK_ESCAPE => vistas::end_rename(false),
+            VK_UP | VK_DOWN if sugestoes::tecla(v == VK_DOWN) => {}
             _ => {
                 if s().rename.on_key(vk, shift, ctrl) {
                     invalidate();
@@ -1585,6 +1590,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 invalidate();
                 return LRESULT(0);
             }
+            if sugestoes::sobre(p) {
+                return LRESULT(0);
+            }
             if escolher::picker_name_dblclick(p) {
                 return LRESULT(0);
             }
@@ -1846,6 +1854,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             vistas::on_drive_probe(*r);
             return LRESULT(0);
         }
+        sugestoes::WM_APP_NOMES => sugestoes::chegaram(Box::from_raw(l.0 as *mut (String, Vec<String>))),
         WM_APP_WATCH_PIDL => {
             let r = Box::from_raw(l.0 as *mut pasta::WatchPidlResult);
             pasta::on_watch_pidl(*r);
@@ -1922,6 +1931,7 @@ fn no_icone_ou_nome(i: usize, p: Ponto) -> bool {
 }
 unsafe fn on_mouse_move(h: HWND, w: WPARAM, l: LPARAM) {
     let p = to_dip(l);
+    sugestoes::moveu(p);
     if let Some(offset) = *COL_SCROLL_DRAG.get() {
         if let Some((track, thumb)) = col_scrollbar() {
             let travel = (track.right - track.left) - (thumb.right - thumb.left);
@@ -2104,6 +2114,9 @@ unsafe fn on_lbutton_down(h: HWND, w: WPARAM, l: LPARAM) {
         // largura das colunas
         *COL_DRAG.get() = (true, p.x, col_lay::col_w());
         SetCapture(h);
+        return;
+    }
+    if sugestoes::clique(p) {
         return;
     }
     if s().rename_idx >= 0 {

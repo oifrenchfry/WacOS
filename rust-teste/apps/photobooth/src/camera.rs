@@ -19,6 +19,9 @@ use comum::windows::Win32::System::Com::*;
 use comum::windows::Win32::UI::WindowsAndMessaging::*;
 use comum::*;
 
+/// o efeito do Photo Booth, aplicado a cada quadro antes de mostrar e de gravar (o QuickTime não usa)
+pub static FILTRO: std::sync::OnceLock<fn(&mut Quadro)> = std::sync::OnceLock::new();
+
 pub const WM_QUADRO: u32 = WM_APP + 20;
 pub const WM_ESTADO: u32 = WM_APP + 21;
 pub const WM_GRAVADO: u32 = WM_APP + 22;
@@ -232,7 +235,7 @@ unsafe fn microfone() -> Option<IMFMediaSource> {
 }
 
 /// o leitor do microfone em PCM de 16 bits (taxa e canais que o AAC aceita): (leitor, fonte, taxa, canais)
-unsafe fn leitor_audio() -> Option<(IMFSourceReader, IMFMediaSource, u32, u32)> {
+pub unsafe fn leitor_audio() -> Option<(IMFSourceReader, IMFMediaSource, u32, u32)> {
     let src = microfone()?;
     let rd = MFCreateSourceReaderFromMediaSource(&src, None).ok();
     let Some(rd) = rd else {
@@ -617,6 +620,9 @@ unsafe fn rodar(link: &str, h: usize, quadro: Arc<Mutex<Quadro>>, pendente: Arc<
         let Some(s) = s else { continue };
         if w == 0 || hh == 0 || !ler_quadro(&s, w, hh, padrao, &mut local) {
             continue;
+        }
+        if let Some(f) = FILTRO.get() {
+            f(&mut local);
         }
         if !pronta {
             pronta = true;

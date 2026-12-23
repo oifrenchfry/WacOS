@@ -1,5 +1,6 @@
 //! Gravar a tela: os quadros do monitor vêm pela Windows.Graphics.Capture e viram um MP4 (H.264) pelo Media
-//! Foundation, a 30 quadros por segundo, sem som. A gravação roda numa thread própria até `terminar`.
+//! Foundation, a 30 quadros por segundo; o som do computador e o do microfone (som.rs) entram em AAC quando pedidos.
+//! A gravação roda numa thread própria até `terminar`.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +22,12 @@ use comum::windows::Win32::System::WinRT::Direct3D11::*;
 use comum::windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use comum::windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use comum::wz;
+
+use super::mistura::TAXA;
+use super::som::{self, Som};
+
+/// o som sai com este atraso em relação ao vídeo, para os pacotes chegarem antes (100 ns)
+const ATRASO_SOM: i64 = 2_000_000;
 
 const FPS: u32 = 30;
 /// o maior quadro que o codificador H.264 do Windows aceita; telas maiores são gravadas reduzidas
@@ -105,18 +112,21 @@ unsafe fn foto(monitor: HMONITOR, rc: RECT, dst: &mut [u8], w: usize, h: usize, 
 struct Codificador {
     sw: IMFSinkWriter,
     stream: u32,
+    som: Option<u32>,
 }
 impl Codificador {
-    fn novo(caminho: &str, w: u32, h: u32) -> Result<Codificador> {
+    fn novo(caminho: &str, w: u32, h: u32, com_som: bool) -> Result<Codificador> {
         // o codificador da placa de vídeo recusa alguns tamanhos; o do Windows (software) aceita
-        Codificador::abrir(caminho, w, h, true).or_else(|_| Codificador::abrir(caminho, w, h, false))
+        Codificador::abrir(caminho, w, h, true, com_som).or_else(|_| Codificador::abrir(caminho, w, h, false, com_som))
     }
-    fn abrir(caminho: &str, w: u32, h: u32, placa: bool) -> Result<Codificador> {
+    fn abrir(caminho: &str, w: u32, h: u32, placa: bool, com_som: bool) -> Result<Codificador> {
         unsafe {
             let mut at = None;
-            MFCreateAttributes(&mut at, 1)?;
+            MFCreateAttributes(&mut at, 2)?;
             let at = at.ok_or_else(|| Error::from(E_FAIL))?;
             at.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, placa as u32)?;
+            // o som vai um pouco atrás do vídeo: sem isto o gravador pode segurar o WriteSample
+            at.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
             let nome = wz(caminho);
             let sw = MFCreateSinkWriterFromURL(PCWSTR(nome.as_ptr()), None::<&IMFByteStream>, &at)?;
             let tipo = |formato: &GUID| -> Result<IMFMediaType> {
@@ -135,8 +145,27 @@ impl Codificador {
             let entrada = tipo(&MFVideoFormat_RGB32)?;
             entrada.SetUINT32(&MF_MT_DEFAULT_STRIDE, w * 4)?; // positivo: a primeira linha é a de cima
             sw.SetInputMediaType(stream, &entrada, None::<&IMFAttributes>)?;
+            let som = if com_som {
+                let audio = |formato: &GUID, bytes: u32| -> Result<IMFMediaType> {
+                    let t = MFCreateMediaType()?;
+                    t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+                    t.SetGUID(&MF_MT_SUBTYPE, formato)?;
+                    t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+                    t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, TAXA)?;
+                    t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
+                    t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bytes)?;
+                    Ok(t)
+                };
+                let s = sw.AddStream(&audio(&MFAudioFormat_AAC, 24_000)?)?;
+                let pcm = audio(&MFAudioFormat_PCM, TAXA * 4)?;
+                pcm.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)?;
+                sw.SetInputMediaType(s, &pcm, None::<&IMFAttributes>)?;
+                Some(s)
+            } else {
+                None
+            };
             sw.BeginWriting()?;
-            Ok(Codificador { sw, stream })
+            Ok(Codificador { sw, stream, som })
         }
     }
     /// um quadro BGRA no instante `t` (em unidades de 100 ns)
@@ -155,6 +184,24 @@ impl Codificador {
             self.sw.WriteSample(self.stream, &s)
         }
     }
+    /// amostras estéreo de 16 bits a partir do instante `t`
+    fn audio(&self, px: &[i16], t: i64) -> Result<()> {
+        let Some(fluxo) = self.som else { return Ok(()) };
+        unsafe {
+            let n = std::mem::size_of_val(px) as u32;
+            let b = MFCreateMemoryBuffer(n)?;
+            let mut p: *mut u8 = std::ptr::null_mut();
+            b.Lock(&mut p, None, None)?;
+            std::ptr::copy_nonoverlapping(px.as_ptr() as *const u8, p, n as usize);
+            b.Unlock()?;
+            b.SetCurrentLength(n)?;
+            let s = MFCreateSample()?;
+            s.AddBuffer(&b)?;
+            s.SetSampleTime(t)?;
+            s.SetSampleDuration(px.len() as i64 / 2 * 10_000_000 / TAXA as i64)?;
+            self.sw.WriteSample(fluxo, &s)
+        }
+    }
     fn terminar(self) -> Result<()> {
         unsafe { self.sw.Finalize() }
     }
@@ -165,11 +212,16 @@ pub struct Pedido {
     /// em pixels, a partir do canto do monitor
     pub recorte: RECT,
     pub caminho: String,
+    /// gravar o que o computador toca
+    pub som: bool,
+    pub microfone: bool,
 }
 #[derive(Default)]
 pub struct Resultado {
     pub caminho: String,
     pub ok: bool,
+    /// pediram som e alguma fonte não abriu
+    pub sem_som: bool,
     /// o último quadro (BGRA), para a miniatura
     pub px: Vec<u8>,
     pub w: i32,
@@ -230,7 +282,9 @@ unsafe fn gravar(p: &Pedido, parar: &AtomicBool, res: &mut Resultado) -> Result<
     let k = reducao(cw, ch);
     // o H.264 quer lados pares
     let (w, h) = ((cw / k) & !1, (ch / k) & !1);
-    let cod = Codificador::novo(&p.caminho, w as u32, h as u32)?;
+    let mut som = if p.som || p.microfone { Som::abrir(p.som, p.microfone) } else { None };
+    res.sem_som = (p.som || p.microfone) && som.as_ref().is_none_or(|s| s.faltou);
+    let cod = Codificador::novo(&p.caminho, w as u32, h as u32, som.is_some())?;
     let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&wdev, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, tam)?;
     let ses = pool.CreateCaptureSession(&item)?;
     let _ = ses.SetIsCursorCaptureEnabled(true); // como no Mac, o ponteiro aparece no vídeo
@@ -254,7 +308,7 @@ unsafe fn gravar(p: &Pedido, parar: &AtomicBool, res: &mut Resultado) -> Result<
     let stg = stg.ok_or_else(|| Error::from(E_FAIL))?;
     let mut quadro = vec![0u8; (w * h * 4) as usize];
     // o instante zero do vídeo
-    let mut primeiro = foto(HMONITOR(p.monitor as *mut c_void), rc, &mut quadro, w as usize, h as usize, k as usize).then(Instant::now);
+    let mut primeiro = foto(HMONITOR(p.monitor as *mut c_void), rc, &mut quadro, w as usize, h as usize, k as usize).then(|| (Instant::now(), som::agora()));
     let mut ultimo = -1i64;
     let inicio = Instant::now();
     let passo = Duration::from_nanos(1_000_000_000 / FPS as u64);
@@ -278,16 +332,21 @@ unsafe fn gravar(p: &Pedido, parar: &AtomicBool, res: &mut Resultado) -> Result<
                 ctx.Map(&stg, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
                 copiar(m.pData as *const u8, m.RowPitch as usize, &mut quadro, w as usize, h as usize, k as usize);
                 ctx.Unmap(&stg, 0);
-                primeiro.get_or_insert_with(Instant::now);
+                primeiro.get_or_insert_with(|| (Instant::now(), som::agora()));
             }
             let _ = f.Close();
         }
         match primeiro {
             // sem quadro novo (a tela não mudou), o último se repete
-            Some(t0) => {
+            Some((t0, zero)) => {
                 let t = ((t0.elapsed().as_nanos() / 100) as i64).max(ultimo + 1);
                 cod.quadro(&quadro, t)?;
                 ultimo = t;
+                // no fim vai o que falta até o último quadro
+                let ate = if fim { t } else { t - ATRASO_SOM };
+                if let Some((ini, amostras)) = som.as_mut().and_then(|s| s.ate(zero, ate)) {
+                    cod.audio(&amostras, ini)?;
+                }
             }
             None if inicio.elapsed() > Duration::from_secs(5) => return Err(E_FAIL.into()),
             None => {}
@@ -366,13 +425,21 @@ mod testes {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             MFStartup(MF_VERSION, MFSTARTUP_LITE).expect("MFStartup");
-            let cod = Codificador::novo(&c, 320, 240).expect("codificador");
+            let cod = Codificador::novo(&c, 320, 240, true).expect("codificador");
             for i in 0..45u32 {
                 // vermelho em cima, azul embaixo (BGRA), com um verde que muda para os quadros serem diferentes
                 let px: Vec<u8> = (0..320 * 240).flat_map(|p| if p / 320 < 120 { [0, (i % 8) as u8, 255, 255] } else { [255, (i % 8) as u8, 0, 255] }).collect();
                 cod.quadro(&px, i as i64 * 10_000_000 / 30).expect("quadro");
+                // um tom de 440 Hz, 1/30 s por quadro
+                let tom: Vec<i16> = (i * 1600..(i + 1) * 1600).flat_map(|n| [((n as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin() * 8000.0) as i16; 2]).collect();
+                cod.audio(&tom, i as i64 * 10_000_000 / 30).expect("som");
             }
             cod.terminar().expect("terminar");
+            let nome = wz(&c);
+            let rd = MFCreateSourceReaderFromURL(PCWSTR(nome.as_ptr()), None::<&IMFAttributes>).expect("abrir");
+            let tipo = rd.GetNativeMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32, 0).expect("o vídeo saiu sem a faixa de som");
+            assert_eq!(tipo.GetGUID(&MF_MT_SUBTYPE).expect("formato"), MFAudioFormat_AAC);
+            drop(rd);
             let y = brilho(&c, &[(160, 40), (160, 200)], 320).expect("ler o vídeo");
             assert!(y[0] > y[1] + 15, "de cabeça para baixo? brilho em cima {} e embaixo {}", y[0], y[1]);
             let _ = MFShutdown();

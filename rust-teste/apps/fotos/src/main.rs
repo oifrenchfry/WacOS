@@ -4,6 +4,10 @@
 #![windows_subsystem = "windows"]
 
 mod albuns;
+mod lembrancas;
+mod mapa;
+mod memorias;
+mod mercator;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::ffi::c_void;
@@ -31,7 +35,13 @@ use comum::*;
 const WM_SCAN: u32 = WM_APP + 3;
 const WM_THUMB: u32 = WM_APP + 4;
 const HEADH: f32 = 40.0;
-const NAMES: [&str; 5] = ["Biblioteca", "Favoritos", "Recentes", "Capturas de Tela", "Vídeos"];
+/// as vistas: cinco filtros, o álbum (albuns::VISTA), as Memórias, o Mapa e um recorte (as fotos de uma memória ou de um lugar)
+const NAMES: [&str; 8] = ["Biblioteca", "Favoritos", "Recentes", "Capturas de Tela", "Vídeos", "", "Memórias", "Mapa"];
+const MEMORIAS: i32 = 6;
+const MAPA: i32 = 7;
+const RECORTE: i32 = 8;
+/// a ordem na barra lateral do desenho antigo
+const BARRA: [i32; 7] = [0, 1, 2, 3, 4, MEMORIAS, MAPA];
 const FILTERS: [&str; 8] = ["Original", "Vívido", "Dramático", "Quente", "Frio", "Mono", "Prata", "Noir"];
 
 #[derive(Clone)]
@@ -96,6 +106,10 @@ struct App {
     /// as escolhidas, quando há mais de uma (Ctrl ou Shift + clique)
     multi: BTreeSet<String>,
     view: i32,
+    /// o recorte aberto: título, fotos e a vista de onde veio
+    recorte: (String, BTreeSet<String>, i32),
+    lem: lembrancas::Estado,
+    mapa: mapa::Estado,
     cell: f32,
     scroll: f32,
     sel: i32,
@@ -372,7 +386,9 @@ fn filter() {
                 2 => n.saturating_sub(it.time) < month,
                 3 => it.shot,
                 4 => it.video,
-                _ => no_album.contains(&it.path.to_lowercase()),
+                albuns::VISTA => no_album.contains(&it.path.to_lowercase()),
+                RECORTE => a.recorte.1.contains(&it.path),
+                _ => false, // as Memórias e o Mapa desenham a própria tela
             };
             ok && (q.is_empty() || it.path.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase().contains(&q))
         })
@@ -436,6 +452,62 @@ fn escolher(c: i32) {
             ap.sel = -1;
         }
     }
+}
+fn mudar_vista(v: i32) {
+    a().view = v;
+    a().sel = -1;
+    a().multi.clear();
+    filter();
+    a().scroll = scroll_start();
+    if v == MEMORIAS {
+        lembrancas::montar();
+    } else if v == MAPA {
+        mapa::atualizar(wnd());
+    }
+    invalidate();
+}
+fn abrir_recorte(titulo: String, fotos: Vec<String>) {
+    let de = if a().view == RECORTE { a().recorte.2 } else { a().view };
+    a().recorte = (titulo, fotos.into_iter().collect(), de);
+    mudar_vista(RECORTE);
+}
+/// a miniatura enchendo `r`, com os cantos arredondados (os cartões das Memórias e os grupos do Mapa)
+fn miniatura_cheia(caminho: &str, r: RectF, raio: f32, agora: u64) {
+    let t = a().thumbs.entry(caminho.to_string()).or_default();
+    t.used = agora;
+    if t.bmp.is_none() {
+        if let Some((tw, th, px)) = t.px.take() {
+            t.bmp = unsafe { bitmap_bgra(app2d::rt(), tw, th, &px) };
+        }
+    }
+    if t.bmp.is_none() && !t.asked {
+        t.asked = true;
+        ask_thumb(caminho);
+    }
+    let Some(b) = t.bmp.clone() else {
+        fill(r, rgb(128, 128, 132, 0.35), raio);
+        return;
+    };
+    unsafe {
+        let bs = b.GetSize();
+        let k = ((r.right - r.left) / bs.width).max((r.bottom - r.top) / bs.height);
+        let (cx, cy) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
+        let bp = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+        if let Ok(bb) = app2d::rt().CreateBitmapBrush(&b, Some(&bp), None) {
+            bb.SetTransform(&mat::mul(&mat::scale(k, k, 0.0, 0.0), &mat::trans(cx - bs.width * k / 2.0, cy - bs.height * k / 2.0)));
+            app2d::rt().FillRoundedRectangle(&rr(r, raio, raio), &bb);
+        }
+    }
+}
+/// as Memórias e o Mapa, no lugar da grade
+fn pintar_vista(sz: D2D_SIZE_F, dark: bool, gray: Cor) -> bool {
+    let area = rf(a().sb, a().tb, sz.width, sz.height);
+    match a().view {
+        MEMORIAS => lembrancas::pintar(area, gray),
+        MAPA => mapa::pintar(wnd(), area, dark, gray, rgb(10, 132, 255, 1.0)),
+        _ => return false,
+    }
+    true
 }
 fn st_local(t: u64) -> SYSTEMTIME {
     let ft = FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 };
@@ -588,6 +660,7 @@ fn paint_golden(sz: D2D_SIZE_F, dark: bool) {
     if !comum::liquido::rolando(&a().scroll) {
         a().scroll = a().scroll.clamp(0.0, (a().total - (sz.height - tb)).max(0.0)); // (a mola com elástico cuida enquanto anda)
     }
+    let outra = pintar_vista(sz, dark, gray);
     push_clip(rf(x0, tb, sz.width, sz.height));
     let now = unsafe { GetTickCount64() };
     let mut last_bottom = tb;
@@ -609,7 +682,8 @@ fn paint_golden(sz: D2D_SIZE_F, dark: bool) {
         }
         text(&t, tf("titleg"), rf(x0 + 17.0, y + 8.0, sz.width - 17.0, y + HEADH - 6.0), text_c);
     }
-    if a().shown.is_empty() {
+    if outra {
+    } else if a().shown.is_empty() {
         let t = if a().scanning {
             tr("Lendo a biblioteca…")
         } else if a().view == albuns::VISTA && a().search.is_empty() {
@@ -720,6 +794,16 @@ fn paint_golden(sz: D2D_SIZE_F, dark: bool) {
         let icons = ["\u{E8B9}", "\u{EB51}", "\u{E823}", "\u{E714}", "\u{E722}"];
         let order = [0, 1, 2, 4, 3];
         let ys = [68.0, 132.0, 164.0, 196.0, 228.0];
+        for (v, y, g) in [(MEMORIAS, 260.0, "\u{E787}"), (MAPA, 292.0, "\u{E707}")] {
+            let r = rf(10.0, y - 16.0, sb - 10.0, y + 16.0);
+            let on = v == a().view;
+            if on {
+                fill(r, if dark { rgb(255, 255, 255, 0.10) } else { rgb(0, 0, 0, 0.07) }, 9.0);
+            }
+            glyph(g, rf(26.0, r.top, 48.0, r.bottom), accent);
+            text(&tr(NAMES[v as usize]), tf(if on { "sideb" } else { "side" }), rf(55.0, r.top, r.right - 6.0, r.bottom), text_c);
+            a().gh.push((1, v, r));
+        }
         text(&tr("Fixados"), tf("sec"), rf(16.0, 98.0, sb, 114.0), gray);
         for k in 0..5 {
             let v = order[k];
@@ -749,6 +833,11 @@ fn paint() {
     }
     let dark = dark();
     let sz = size();
+    if lembrancas::tocando() {
+        lembrancas::pintar_show(sz);
+        end_paint();
+        return;
+    }
     if a().ed.on {
         paint_editor(sz);
         end_paint();
@@ -768,6 +857,7 @@ fn paint() {
     if !comum::liquido::rolando(&a().scroll) {
         a().scroll = a().scroll.clamp(0.0, (a().total - (sz.height - tb)).max(0.0)); // (a mola com elástico cuida enquanto anda)
     }
+    let outra = pintar_vista(sz, dark, gray);
     push_clip(rf(sb, tb, sz.width, sz.height));
     let now = unsafe { GetTickCount64() };
     for c in a().cells.clone() {
@@ -787,7 +877,7 @@ fn paint() {
         }
         text(&t, tf("head"), rf(sb + 16.0, y + 6.0, sz.width - 16.0, y + HEADH - 4.0), text_c);
     }
-    if a().shown.is_empty() {
+    if !outra && a().shown.is_empty() {
         let t = if a().scanning {
             tr("Lendo a biblioteca…")
         } else if a().view == albuns::VISTA {
@@ -800,17 +890,19 @@ fn paint() {
     pop_clip();
     fill(rf(sb, 0.0, sz.width, tb), if dark { rgb(40, 40, 42, 0.96) } else { rgb(250, 250, 252, 0.96) }, 0.0);
     text(&albuns::titulo(), tf("title"), rf(sb + 16.0, 10.0, sz.width - 200.0, 32.0), text_c);
-    text(&cf!(tr("%d itens"), a().shown.len()), tf("small"), rf(sb + 16.0, 30.0, sz.width - 200.0, 48.0), gray);
+    if !outra {
+        text(&cf!(tr("%d itens"), a().shown.len()), tf("small"), rf(sb + 16.0, 30.0, sz.width - 200.0, 48.0), gray);
+    }
     fill(rf(0.0, 0.0, sb, sz.height), sidebar_color(), 0.0);
     text(&tr("Fotos"), tf("head"), rf(16.0, 16.0, sb, 40.0), gray);
-    let icons = ["\u{E8B9}", "\u{EB51}", "\u{E823}", "\u{E722}", "\u{E714}"];
-    for i in 0..5 {
+    let icons = ["\u{E8B9}", "\u{EB51}", "\u{E823}", "\u{E722}", "\u{E714}", "\u{E787}", "\u{E707}"];
+    for (i, &v) in BARRA.iter().enumerate() {
         let r = rf(8.0, 48.0 + i as f32 * 34.0, sb - 8.0, 48.0 + i as f32 * 34.0 + 30.0);
-        if i as i32 == a().view {
+        if v == a().view {
             fill(r, if dark { rgb(255, 255, 255, 0.12) } else { rgb(0, 0, 0, 0.08) }, 7.0);
         }
         glyph(icons[i], rf(r.left + 6.0, r.top, r.left + 30.0, r.bottom), rgb(10, 132, 255, 1.0));
-        text(&tr(NAMES[i]), tf("side"), rf(r.left + 36.0, r.top, r.right, r.bottom), text_c);
+        text(&tr(NAMES[v as usize]), tf("side"), rf(r.left + 36.0, r.top, r.right, r.bottom), text_c);
     }
     albuns::pintar_lateral(sz.height, dark, text_c, gray, rgb(10, 132, 255, 1.0));
     end_paint();
@@ -1243,6 +1335,10 @@ fn trash() {
     invalidate();
 }
 fn zoom(f: f32) {
+    if a().view == MAPA {
+        mapa::zoom(if f > 1.0 { 1 } else { -1 }, None);
+        return;
+    }
     // "Animações líquidas": a grade cresce/encolhe numa mola do rust-glass
     let novo = (a().cell * f).clamp(60.0, 420.0);
     let d = novo - a().cell;
@@ -1276,13 +1372,7 @@ fn click_golden(h: HWND, m: u32, x: f32, y: f32) -> bool {
     }
     unsafe {
         match g.0 {
-            1 => {
-                a().view = g.1;
-                a().sel = -1;
-                a().multi.clear();
-                filter();
-                a().scroll = scroll_start();
-            }
+            1 => mudar_vista(g.1),
             2 => sidebar_toggle(),
             3 => zoom(1.0 / 1.2),
             4 => zoom(1.2),
@@ -1367,8 +1457,21 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 a().scanning = false;
                 filter();
                 a().scroll = scroll_start();
+                if a().view == MEMORIAS {
+                    lembrancas::montar();
+                } else if a().view == MAPA {
+                    mapa::atualizar(h);
+                }
                 invalidate();
             }
+            mapa::WM_GPS => mapa::chegaram_locais(*Box::from_raw(l.0 as *mut Vec<(String, mapa::Local)>), w_.0 != 0),
+            mapa::WM_TILE => mapa::chegou_quadrado(*Box::from_raw(l.0 as *mut _)),
+            lembrancas::WM_SLIDE => lembrancas::chegou(Box::from_raw(l.0 as *mut lembrancas::Chegou)),
+            WM_TIMER if w_.0 == lembrancas::T_SLIDE => lembrancas::relogio(h),
+            // a apresentação toma a janela: clique pausa
+            WM_LBUTTONDOWN | WM_RBUTTONUP if lembrancas::tocando() => lembrancas::tecla(h, if m == WM_RBUTTONUP { VK_ESCAPE.0 } else { VK_SPACE.0 }),
+            WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_MOUSEWHEEL if lembrancas::tocando() => {}
+            WM_KEYDOWN if lembrancas::tocando() => lembrancas::tecla(h, w_.0 as u16),
             WM_THUMB => {
                 let d = *Box::from_raw(l.0 as *mut ThumbData);
                 if let (Some(img), Some(t)) = (d.img, a().thumbs.get_mut(&d.path)) {
@@ -1386,6 +1489,14 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     albuns::rolar(-d * 48.0);
                     return LRESULT(0);
                 }
+                if !a().ed.on && a().view == MAPA {
+                    mapa::zoom(if d > 0.0 { 1 } else { -1 }, Some((p.x as f32 / s_, p.y as f32 / s_)));
+                    return LRESULT(0);
+                }
+                if !a().ed.on && a().view == MEMORIAS {
+                    lembrancas::rolar(-d * 120.0);
+                    return LRESULT(0);
+                }
                 if loword(w_.0) & 0x0008 != 0 {
                     zoom(if d > 0.0 { 1.12 } else { 1.0 / 1.12 });
                 } else {
@@ -1398,6 +1509,12 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_MOUSEMOVE | WM_LBUTTONUP => {
                 if a().ed.on {
                     edit_mouse(m, x, y);
+                } else if a().view == MAPA {
+                    if m == WM_MOUSEMOVE {
+                        mapa::moveu(x, y);
+                    } else {
+                        mapa::soltou(x, y);
+                    }
                 }
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONUP => {
@@ -1426,14 +1543,23 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                         return LRESULT(0);
                     }
                 } else if x < a().sb {
-                    let i = ((y - 48.0) / 34.0) as i32;
-                    if y >= 48.0 && (0..5).contains(&i) {
-                        a().view = i;
-                        a().sel = -1;
-                        a().multi.clear();
-                        filter();
-                        a().scroll = scroll_start();
-                        invalidate();
+                    let i = ((y - 48.0) / 34.0) as usize;
+                    if y >= 48.0 && i < BARRA.len() {
+                        mudar_vista(BARRA[i]);
+                    }
+                    return LRESULT(0);
+                }
+                if a().view == MEMORIAS {
+                    if m != WM_LBUTTONDBLCLK {
+                        lembrancas::clique(h, x, y, m == WM_RBUTTONUP, to_screen(h, get_x_lparam(l), get_y_lparam(l)));
+                    }
+                    return LRESULT(0);
+                }
+                if a().view == MAPA {
+                    if m == WM_LBUTTONDOWN {
+                        mapa::apertou(h, x, y);
+                    } else if m == WM_LBUTTONDBLCLK {
+                        mapa::duplo(x, y);
                     }
                     return LRESULT(0);
                 }
@@ -1484,6 +1610,14 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     } else if ctrl && k == 'S' as u16 {
                         edit_save();
                     }
+                    return LRESULT(0);
+                }
+                if k == VK_ESCAPE.0 && a().view == RECORTE {
+                    mudar_vista(a().recorte.2);
+                    return LRESULT(0);
+                }
+                if a().view == MAPA && !ctrl && [VK_OEM_PLUS.0, VK_ADD.0, VK_OEM_MINUS.0, VK_SUBTRACT.0].contains(&k) {
+                    zoom(if k == VK_OEM_PLUS.0 || k == VK_ADD.0 { 1.2 } else { 0.8 });
                     return LRESULT(0);
                 }
                 if k == 'E' as u16 && !ctrl {
@@ -1568,6 +1702,7 @@ fn main() {
         ("smallc", f(12.0, n, C, None)),
         ("head", f(17.0, b, L, None)),
         ("title", f(17.0, sb_, L, None)),
+        ("titulao", f(30.0, b, L, None)),
         ("small", f(12.0, n, L, None)),
         ("icon", f(15.0, n, C, Some(&ic))),
         ("badge", f(13.0, sb_, C, None)),
