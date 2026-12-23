@@ -20,6 +20,8 @@ pub struct Cotacao {
     pub min_ano: Option<f64>,
     /// (instante unix, preço de fechamento)
     pub pontos: Vec<(i64, f64)>,
+    /// o volume de cada ponto (0 quando o Yahoo não manda)
+    pub volumes: Vec<f64>,
 }
 
 impl Cotacao {
@@ -43,13 +45,13 @@ pub fn cotacao(json: &str) -> Option<Cotacao> {
     let texto = |k: &str| m[k].as_str().unwrap_or_default().to_string();
     let nome = [texto("shortName"), texto("longName"), texto("symbol")].into_iter().find(|s| !s.is_empty()).unwrap_or_default();
     let q = &r["indicators"]["quote"][0];
-    let pontos: Vec<(i64, f64)> = r["timestamp"]
+    let (pontos, volumes): (Vec<(i64, f64)>, Vec<f64>) = r["timestamp"]
         .as_array()
         .into_iter()
         .flatten()
         .enumerate()
-        .filter_map(|(i, t)| Some((t.as_i64()?, q["close"][i].as_f64()?)))
-        .collect();
+        .filter_map(|(i, t)| Some(((t.as_i64()?, q["close"][i].as_f64()?), q["volume"][i].as_f64().unwrap_or(0.0))))
+        .unzip();
     let anterior = m["previousClose"].as_f64().or_else(|| m["chartPreviousClose"].as_f64()).or_else(|| pontos.first().map(|p| p.1)).unwrap_or(preco);
     Some(Cotacao {
         nome,
@@ -64,6 +66,7 @@ pub fn cotacao(json: &str) -> Option<Cotacao> {
         max_ano: m["fiftyTwoWeekHigh"].as_f64(),
         min_ano: m["fiftyTwoWeekLow"].as_f64(),
         pontos,
+        volumes,
     })
 }
 
