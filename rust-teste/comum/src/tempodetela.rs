@@ -309,6 +309,11 @@ pub fn nome_app(path: &str) -> String {
         "wacoschess.exe" => Some(crate::tr("Xadrez")),
         "wacosvoicememos.exe" => Some(crate::tr("Gravador")),
         "wacosstocks.exe" => Some(crate::tr("Bolsa")),
+        "wacospodcasts.exe" => Some("Podcasts".to_string()),
+        "wacosbooks.exe" => Some(crate::tr("Livros")),
+        "wacosfreeform.exe" => Some("Freeform".to_string()),
+        "wacostv.exe" => Some("TV".to_string()),
+        "wacosfindmy.exe" => Some(crate::tr_pick("Buscar", "Find My")),
         _ => None,
     };
     nosso.unwrap_or_else(|| {

@@ -324,6 +324,11 @@ pub fn our_name(exe: &str) -> String {
         ("wacoschess.exe", "Xadrez", "Chess"),
         ("wacosvoicememos.exe", "Gravador", "Voice Memos"),
         ("wacosstocks.exe", "Bolsa", "Stocks"),
+        ("wacospodcasts.exe", "Podcasts", "Podcasts"),
+        ("wacosbooks.exe", "Livros", "Books"),
+        ("wacosfreeform.exe", "Freeform", "Freeform"),
+        ("wacostv.exe", "TV", "TV"),
+        ("wacosfindmy.exe", "Buscar", "Find My"),
         ("wacosmail.exe", "Mail", "Mail"),
         ("wacospages.exe", "Pages", "Pages"),
         ("wacosnumbers.exe", "Numbers", "Numbers"),
@@ -343,6 +348,7 @@ pub fn our_name_label(nome: &str) -> String {
         ("Force Quit Applications", "WacOSForceQuit.exe"),
         ("Stickies", "WacOSStickies.exe"), ("Dictionary", "WacOSDictionary.exe"), ("Font Book", "WacOSFontBook.exe"), ("Chess", "WacOSChess.exe"), ("Voice Memos", "WacOSVoiceMemos.exe"), ("Stocks", "WacOSStocks.exe"),
         ("Passwords", "WacOSPasswords.exe"),
+        ("Podcasts", "WacOSPodcasts.exe"), ("Books", "WacOSBooks.exe"), ("Freeform", "WacOSFreeform.exe"), ("TV", "WacOSTV.exe"), ("Find My", "WacOSFindMy.exe"),
     ];
     EXES.iter().find(|e| e.0.eq_ignore_ascii_case(nome.trim())).map(|e| our_name(e.1)).unwrap_or_default()
 }
@@ -1612,6 +1618,8 @@ fn pack_icon_for(a: &App) -> String {
         ("systemsettings", "settings"), ("ajustes", "settings"), ("ajustesdosistema", "settings"), ("mbam", "malwarebytes"), ("steamwebhelper", "steam"), ("ms-teams", "teams"), ("olk", "outlook"),
         ("sublime_text", "sublimetext"),
         ("quicktime", "quicktimeplayer"),
+        // o ícone da TV no pacote é o "Apple TV"
+        ("tv", "appletv"),
         ("stickies", "stickynotes"),
         // o ícone de chaves do pacote é o do app Senhas
         ("passwords", "keys"), ("senhas", "keys"),

@@ -39,6 +39,9 @@ const APPS_WACOS: &[(&str, &str)] = &[
     ("Xadrez", nomes::EXE_CHESS),
     ("Gravador", nomes::EXE_VOICEMEMOS),
     ("Bolsa", nomes::EXE_STOCKS),
+    ("Podcasts", nomes::EXE_PODCASTS),
+    ("Livros", nomes::EXE_BOOKS),
+    ("Freeform", nomes::EXE_FREEFORM),
 ];
 
 /// a lista gravada, em minúsculas

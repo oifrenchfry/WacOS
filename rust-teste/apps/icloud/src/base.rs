@@ -1,5 +1,5 @@
-//! Os apps que são o iCloud.com com a cara do Mac: uma barra unificada (Voltar, o título, Recarregar) e o WebView2
-//! embaixo. Os quatro usam o mesmo perfil (%LOCALAPPDATA%\WacOS\iCloud): entrar uma vez vale para todos, como a
+//! Os apps que são um site da Apple (iCloud.com e tv.apple.com) com a cara do Mac: uma barra unificada (Voltar, o
+//! título, Recarregar) e o WebView2 embaixo. Todos usam o mesmo perfil (%LOCALAPPDATA%\WacOS\iCloud): entrar uma vez vale para todos, como a
 //! conta Apple no Mac. O WacOS não vê a senha: quem pede e guarda a sessão é a página da Apple.
 //!
 //! - Um documento que o iCloud abre em "outra aba" vira outra janela do app (mesma sessão).
@@ -329,7 +329,7 @@ fn criar_web(h: HWND) {
     let pasta = pasta_dos_dados();
     let _ = std::fs::create_dir_all(&pasta);
     let dados = wz(&pasta.to_string_lossy());
-    // as mesmas opções nos quatro apps: processos com a mesma pasta só abrem com opções iguais
+    // as mesmas opções em todos estes apps: processos com a mesma pasta só abrem com opções iguais
     let opts = CoreWebView2EnvironmentOptions::default();
     unsafe {
         opts.set_language(comum::idioma::INFO[comum::idioma::current()].locale.to_string());
@@ -456,7 +456,7 @@ fn paint() {
     botao(B_INICIO, x + 40.0, true);
     botao(B_RECARREGAR, sz.width - dir - 42.0, true);
     com(|a| a.hits = botoes);
-    text(if titulo.is_empty() { nome } else { &titulo }, &tf, rf(x + 88.0, 0.0, sz.width - dir - 54.0, BARRA), texto_c);
+    text(&if titulo.is_empty() { tr(nome) } else { titulo.clone() }, &tf, rf(x + 88.0, 0.0, sz.width - dir - 54.0, BARRA), texto_c);
     let corpo = rf(40.0, BARRA, sz.width - 40.0, sz.height);
     if !erro.is_empty() {
         text(&erro, &tf_centro, corpo, cinza);
@@ -590,7 +590,7 @@ pub fn rodar(site: Site) {
     });
     set_bar_sempre();
     set_bar_wanted(BARRA);
-    let Some(h) = create_main(site.classe, site.nome, proc_, 1180, 780) else { std::process::exit(1) };
+    let Some(h) = create_main(site.classe, &tr(site.nome), proc_, 1180, 780) else { std::process::exit(1) };
     com(|a| a.principal = h.0 as isize);
     show(h, SW_SHOWNORMAL);
     criar_web(h);

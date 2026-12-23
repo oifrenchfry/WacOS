@@ -1,0 +1,16 @@
+[package]
+name = "wacos-podcasts"
+version = "0.1.0"
+edition = "2021"
+description = "Podcasts (o Podcasts do macOS)"
+publish = false
+build = "../../recursos/build.rs"
+
+[[bin]]
+name = "WacOSPodcasts"
+path = "src/main.rs"
+
+[dependencies]
+comum = { package = "wacos-comum", path = "../../comum" }
+roxmltree = "0.20"
+serde_json = "1"

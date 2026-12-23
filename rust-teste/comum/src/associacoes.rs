@@ -1,5 +1,5 @@
 //! Os apps do WacOS em "Abrir com" e em Configurações > Aplicativos > Aplicativos padrão do Windows (só HKCU, reversível).
-//! Como no Mac: imagens e PDF na Pré-Visualização, vídeo no QuickTime Player, áudio no Música, texto no TextEdit.
+//! Como no Mac: imagens e PDF na Pré-Visualização, vídeo no QuickTime Player, áudio no Música, texto no TextEdit, EPUB nos Livros.
 //! O Windows não deixa um programa se pôr como padrão sozinho (a escolha do usuário é protegida por um hash): aqui o
 //! app só se registra; quem escolhe é o usuário, na página de Aplicativos padrão (Ajustes a abre) ou no "Abrir com".
 //! Usado pelo instalador (apps/setup) e pelos Ajustes (Geral > Apps Padrão).
@@ -23,12 +23,13 @@ pub struct Assoc {
 
 // nomes em inglês (aparecem em Configurações > Aplicativos padrão e no "Abrir com"; issue #2). As extensões são as que
 // cada app abre de verdade
-pub const ASSOC: [Assoc; 4] = [
+pub const ASSOC: [Assoc; 5] = [
     // issue #442: a Pré-Visualização abre imagens e PDF, como no Mac
     Assoc { exe_name: "WacOSPreview.exe", prog: edicao::PROG_PREVIEW, type_name: "Image", app: "Preview", cap_key: edicao::CAP_PREVIEW, reg_name: edicao::REG_PREVIEW, exts: &[".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".ico", ".pdf"] },
     Assoc { exe_name: "WacOSQuickTime.exe", prog: edicao::PROG_QUICKTIME, type_name: "Movie", app: "QuickTime Player", cap_key: edicao::CAP_QUICKTIME, reg_name: edicao::REG_QUICKTIME, exts: &[".mp4", ".mov", ".m4v", ".mkv", ".avi", ".wmv", ".webm", ".mpg", ".mpeg", ".3gp"] },
     Assoc { exe_name: "WacOSMusic.exe", prog: edicao::PROG_MUSICA, type_name: "Audio File", app: "Music", cap_key: edicao::CAP_MUSICA, reg_name: edicao::REG_MUSICA, exts: &[".mp3", ".m4a", ".flac", ".wav", ".aac", ".ogg", ".opus", ".wma", ".aif", ".aiff"] },
     Assoc { exe_name: "WacOSTextEdit.exe", prog: edicao::PROG_TEXTEDIT, type_name: "Text Document", app: "TextEdit", cap_key: edicao::CAP_TEXTEDIT, reg_name: edicao::REG_TEXTEDIT, exts: &[".txt", ".rtf"] },
+    Assoc { exe_name: "WacOSBooks.exe", prog: edicao::PROG_LIVROS, type_name: "Book", app: "Books", cap_key: edicao::CAP_LIVROS, reg_name: edicao::REG_LIVROS, exts: &[".epub"] },
 ];
 /// nomes antigos em Aplicativos padrão (das primeiras versões): saem ao registrar
 const ANTIGOS_REG: [&str; 2] = ["Música (Sequoia)", "QuickTime Player (Sequoia)"];
