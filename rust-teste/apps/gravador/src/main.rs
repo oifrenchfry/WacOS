@@ -40,6 +40,8 @@ const TOPO_LISTA: f32 = BARRA + 70.0;
 const BARRA: f32 = 52.0;
 const LADO: f32 = 280.0;
 const LINHA: f32 = 52.0;
+/// quantos segundos cabem na onda grande
+const JANELA: f64 = 8.0;
 const TIMER: usize = 1;
 const WM_FIELDLOST: u32 = WM_APP + 77;
 
@@ -56,6 +58,8 @@ enum Alvo {
     Avancar15,
     Nome,
     Onda,
+    /// a onda grande, que corre sob o cursor
+    Rolo,
     Aparar,
     SalvarCorte,
     CancelarCorte,
@@ -104,6 +108,8 @@ enum Vista {
 enum Arrasto {
     Nada,
     Cursor,
+    /// arrastando a onda grande: (x onde começou, byte que estava no meio)
+    Rolar(f32, usize),
     Inicio,
     Fim,
 }
@@ -787,7 +793,7 @@ fn paint() {
     let centro = fmt_wa(13.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
 
     // lista
-    fill(rf(0.0, 0.0, LADO, sz.height), sidebar_color(), 0.0);
+    fill(rf(0.0, 0.0, LADO, sz.height), if dark { rgb(36, 36, 38, 1.0) } else { branco }, 0.0);
     fill(rf(LADO - 0.5, 0.0, LADO, sz.height), fio, 0.0);
     let base_lista = sz.height - 84.0;
     // a pasta que está à vista e a busca
@@ -797,7 +803,7 @@ fn paint() {
         Vista::Favoritas => tr("Favoritas"),
         Vista::Pasta(p) => p.clone(),
     };
-    text(&format!("{vista}  ▾"), &fmt_w(13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD), rf(sr.left + 6.0, sr.top, sr.right, sr.bottom), tinta);
+    text(&format!("{vista}  ▾"), &fmt_wa(13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER), sr, tinta);
     a().hits.push((Alvo::Vista, sr));
     let br_ = rf(12.0, BARRA + 34.0, LADO - 12.0, BARRA + 62.0);
     fill(br_, fio, 7.0);
@@ -820,16 +826,18 @@ fn paint() {
             continue;
         }
         if y + LINHA > TOPO_LISTA && y < base_lista {
-            let r = rf(8.0, y, LADO - 8.0, y + LINHA - 2.0);
+            let r = rf(0.0, y, LADO - 0.5, y + LINHA);
             let sel = a().gravacao.is_none() && a().aberta.as_ref().is_some_and(|x| x.arquivo == it.arquivo);
             if sel {
-                fill(r, kit::destaque(), 8.0);
+                fill(r, kit::destaque(), 0.0);
+            } else {
+                fill(rf(14.0, r.bottom - 0.5, LADO, r.bottom), fio, 0.0);
             }
             let (t1, t2) = if sel { (branco, rgb(255, 255, 255, 0.8)) } else { (tinta, cinza) };
             let estrela = if it.favorita { "★ " } else { "" };
-            text(&format!("{estrela}{}", it.nome), &nome_f, rf(r.left + 10.0, y + 6.0, r.right - 8.0, y + 26.0), t1);
-            text(&quando(it.quando), &sub_f, rf(r.left + 10.0, y + 27.0, r.right - 60.0, y + 45.0), t2);
-            text(&duracao(it.segundos), &dir_f, rf(r.right - 60.0, y + 27.0, r.right - 10.0, y + 45.0), t2);
+            text(&format!("{estrela}{}", it.nome), &nome_f, rf(r.left + 14.0, y + 6.0, r.right - 8.0, y + 26.0), t1);
+            text(&quando(it.quando), &sub_f, rf(r.left + 14.0, y + 27.0, r.right - 60.0, y + 45.0), t2);
+            text(&duracao(it.segundos), &dir_f, rf(r.right - 60.0, y + 27.0, r.right - 14.0, y + 45.0), t2);
             a().hits.push((Alvo::Item(i), rf(r.left, r.top.max(TOPO_LISTA), r.right, r.bottom.min(base_lista))));
         }
         y += LINHA;
@@ -838,33 +846,56 @@ fn paint() {
     if lista.is_empty() && a().gravacao.is_none() {
         text(&tr("Nenhuma gravação"), &centro, rf(0.0, TOPO_LISTA, LADO, base_lista), cinza);
     }
+    fill(rf(0.0, base_lista, LADO - 0.5, sz.height), if dark { rgb(44, 44, 46, 1.0) } else { rgb(242, 242, 242, 1.0) }, 0.0);
     fill(rf(0.0, base_lista, LADO, base_lista + 0.5), fio, 0.0);
     let cg = pt(LADO / 2.0, sz.height - 42.0);
-    circle(cg, 27.0, cinza, false, 2.5);
+    circle(cg, 22.0, cinza, false, 2.0);
     if a().gravacao.is_some() {
-        fill(rf(cg.x - 11.0, cg.y - 11.0, cg.x + 11.0, cg.y + 11.0), vermelho, 5.0);
+        fill(rf(cg.x - 9.0, cg.y - 9.0, cg.x + 9.0, cg.y + 9.0), vermelho, 4.0);
     } else {
-        circle(cg, 22.0, vermelho, true, 0.0);
+        circle(cg, 18.0, vermelho, true, 0.0);
     }
-    a().hits.push((if a().gravacao.is_some() { Alvo::Concluir } else { Alvo::Gravar }, rf(cg.x - 30.0, cg.y - 30.0, cg.x + 30.0, cg.y + 30.0)));
-    text(&titulo(), &fmt_w(13.0, DWRITE_FONT_WEIGHT_BOLD), rf(if bar() > 0.0 { 92.0 } else { 16.0 }, 0.0, LADO - 8.0, BARRA), tinta);
+    a().hits.push((if a().gravacao.is_some() { Alvo::Concluir } else { Alvo::Gravar }, rf(cg.x - 25.0, cg.y - 25.0, cg.x + 25.0, cg.y + 25.0)));
 
     // lado direito
     let (x0, x1) = (LADO + 28.0, sz.width - 28.0);
     let meio = (LADO + sz.width) / 2.0;
-    let onda = rf(x0, BARRA + 80.0, x1, (sz.height - 150.0).max(BARRA + 140.0));
+    // a onda grande vai de ponta a ponta; embaixo dela vêm a régua, a onda inteira, o relógio e os controles
+    let onda = rf(LADO, BARRA, sz.width, (sz.height - 232.0).max(BARRA + 110.0));
     a().onda = onda;
     let cy = (onda.top + onda.bottom) / 2.0;
-    let alt = (onda.bottom - onda.top) / 2.0 - 4.0;
-    let fundo = if dark { rgb(44, 44, 46, 1.0) } else { rgb(246, 246, 248, 1.0) };
-    let titulo_f = fmt_wa(20.0, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
-    let relogio = fmt_wa(34.0, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_TEXT_ALIGNMENT_CENTER);
-    let yb = sz.height - 56.0;
+    let alt = (onda.bottom - onda.top) / 2.0 - 16.0;
+    let fundo = if dark { rgb(44, 44, 46, 1.0) } else { rgb(244, 244, 245, 1.0) };
+    let titulo_f = fmt_wa(14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
+    let relogio = fmt_wa(30.0, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
+    let pequeno = fmt_wa(10.5, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
+    // o nome fica no meio da barra de cima, entre a lista e os botões
+    let nr = rf(LADO + 8.0, 10.0, (sz.width - 260.0).max(LADO + 90.0), 42.0);
+    let rr = rf(LADO, onda.bottom + 30.0, sz.width, onda.bottom + 74.0);
+    let tempo_r = rf(x0, sz.height - 132.0, x1, sz.height - 88.0);
+    let yb = sz.height - 44.0;
+    let pps = (onda.right - onda.left) as f64 / JANELA;
+    // a régua: um risco e o tempo a cada segundo, sob o ponto certo da onda grande
+    let regua = |agora: f64| {
+        let mut seg = (agora - JANELA / 2.0).max(0.0).floor();
+        while seg <= agora + JANELA / 2.0 + 1.0 {
+            let x = meio + ((seg - agora) * pps) as f32;
+            if x >= onda.left && x <= onda.right {
+                line(pt(x, onda.bottom), pt(x, onda.bottom + 7.0), fio, 1.0);
+                let t = seg as u64;
+                text(&format!("{:02}:{:02}", t / 60, t % 60), &pequeno, rf(x - 28.0, onda.bottom + 8.0, x + 28.0, onda.bottom + 24.0), cinza);
+            }
+            seg += 1.0;
+        }
+    };
+    let cursor = |x: f32, cor: Cor| {
+        line(pt(x, onda.top + 8.0), pt(x, onda.bottom - 4.0), cor, 1.5);
+        circle(pt(x, onda.top + 8.0), 3.5, cor, true, 0.0);
+        circle(pt(x, onda.bottom - 4.0), 3.5, cor, true, 0.0);
+    };
     let botao = |x: f32, raio: f32, ic: &str, alvo: Alvo, cor: Cor, cheio: bool| {
         let r = rf(x - raio, yb - raio, x + raio, yb + raio);
         if cheio {
-            circle(pt(x, yb), raio, kit::destaque(), true, 0.0);
-        } else {
             circle(pt(x, yb), raio, fio, true, 0.0);
         }
         text(ic, &icones, r, cor);
@@ -874,24 +905,24 @@ fn paint() {
     if let Some(g) = &a().gravacao {
         let pausada = g.estado.pausada.load(Ordering::SeqCst);
         let de_quem = a().substituindo.as_ref().map(|s| s.0.clone()).unwrap_or_else(|| g.arquivo.clone());
-        text(&de_quem.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), &titulo_f, rf(x0, BARRA + 4.0, x1, BARRA + 36.0), tinta);
-        text(&if pausada { tr("Em pausa") } else { tr("Gravando…") }, &centro, rf(x0, BARRA + 38.0, x1, BARRA + 58.0), if pausada { cinza } else { vermelho });
-        fill(onda, fundo, 12.0);
+        text(&de_quem.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), &titulo_f, nr, tinta);
+        fill(onda, fundo, 0.0);
+        text(&if pausada { tr("Em pausa") } else { tr("Gravando…") }, &centro, rf(x0, onda.bottom + 34.0, x1, onda.bottom + 54.0), if pausada { cinza } else { vermelho });
         let picos = g.estado.picos.lock().unwrap_or_else(|e| e.into_inner());
         // as mais novas na borda direita do meio, como o Gravador do Mac
         let passo = 4.0;
-        let n = (((onda.right - onda.left) / 2.0 - 8.0) / passo).max(0.0) as usize;
+        let n = (((onda.right - onda.left) / 2.0) / passo).max(0.0) as usize;
         for (k, p) in picos.iter().rev().take(n * 2).enumerate() {
             let x = meio - k as f32 * passo;
-            if x < onda.left + 8.0 {
+            if x < onda.left {
                 break;
             }
             let h_ = (p.sqrt() * alt).max(1.0);
             line(pt(x, cy - h_), pt(x, cy + h_), vermelho, 2.0);
         }
         drop(picos);
-        line(pt(meio + 3.0, onda.top + 8.0), pt(meio + 3.0, onda.bottom - 8.0), vermelho, 1.0);
-        text(&duracao(g.segundos()), &relogio, rf(x0, onda.bottom + 6.0, x1, onda.bottom + 56.0), tinta);
+        cursor(meio + 3.0, vermelho);
+        text(&duracao(g.segundos()), &relogio, tempo_r, tinta);
         botao(meio - 40.0, 22.0, if pausada { "\u{E7C8}" } else { "\u{E769}" }, Alvo::PausarGravacao, if pausada { vermelho } else { tinta }, false);
         let feito = tr("Concluir");
         let larg = text_w(&centro, &feito) + 36.0;
@@ -900,17 +931,16 @@ fn paint() {
         text(&feito, &centro, r, branco);
         a().hits.push((Alvo::Concluir, r));
     } else if let Some(x) = &a().aberta {
-        let item = a().itens.iter().find(|i| i.arquivo == x.arquivo);
         let nome = x.arquivo.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let nr = rf(x0, BARRA + 4.0, x1, BARRA + 36.0);
         if app2d::s().field.h.0.is_null() {
             text(&nome, &titulo_f, nr, tinta);
         }
-        a().hits.push((Alvo::Nome, nr));
-        if let Some(it) = item {
-            text(&quando(it.quando), &centro, rf(x0, BARRA + 38.0, x1, BARRA + 58.0), cinza);
-        }
-        fill(onda, fundo, 12.0);
+        // só o texto do nome é clicável: o resto da barra continua arrastando a janela
+        let meia = (text_w(&titulo_f, &nome) / 2.0 + 6.0).min((nr.right - nr.left) / 2.0);
+        let no_nome = rf((nr.left + nr.right) / 2.0 - meia, nr.top, (nr.left + nr.right) / 2.0 + meia, nr.bottom);
+        a().hits.push((Alvo::Nome, no_nome));
+        bar_button(no_nome);
+        fill(onda, fundo, 0.0);
         if a().ver_texto {
             let t = match &x.transcricao {
                 Some(t) if t.is_empty() => tr("Nenhuma fala reconhecida."),
@@ -929,37 +959,81 @@ fn paint() {
         let total = x.pcm.len().max(1);
         let pos = posicao();
         let frac = pos as f32 / total as f32;
-        let (e, d) = (onda.left + 10.0, onda.right - 10.0);
-        let barras = (((d - e) / 4.0) as usize).max(1);
-        let n = x.picos.len();
-        for k in 0..barras.min(n.max(1)) {
-            if n == 0 || a().ver_texto {
-                break;
+        let barras_de = |r: RectF, ate_frac: f32| {
+            // a onda inteira dentro de `r`, até o cursor na cor de destaque
+            let (e, d) = (r.left + 6.0, r.right - 6.0);
+            let barras = (((d - e) / 3.0) as usize).max(1);
+            let n = x.picos.len();
+            if n == 0 {
+                return;
             }
             let largura = barras.min(n);
-            let (i0, i1) = (k * n / largura, ((k + 1) * n / largura).max(k * n / largura + 1));
-            let p = x.picos[i0..i1.min(n)].iter().cloned().fold(0.0f32, f32::max);
-            let f = (k as f32 + 0.5) / largura as f32;
-            let px = e + f * (d - e);
-            let h_ = (p.sqrt() * alt).max(1.0);
-            let fora = a().corte.is_some_and(|(de, ate)| f < de || f > ate);
-            let cor = if fora { rgb(150, 150, 150, 0.35) } else if a().corte.is_none() && f <= frac { kit::destaque() } else { cinza };
-            line(pt(px, cy - h_), pt(px, cy + h_), cor, 2.0);
-        }
-        if let Some((de, ate)) = a().corte {
-            let amarelo = rgb(255, 204, 0, 1.0);
-            for f in [de, ate] {
+            let (meio_y, h_max) = ((r.top + r.bottom) / 2.0, (r.bottom - r.top) / 2.0 - 4.0);
+            for k in 0..largura {
+                let (i0, i1) = (k * n / largura, ((k + 1) * n / largura).max(k * n / largura + 1));
+                let p = x.picos[i0..i1.min(n)].iter().cloned().fold(0.0f32, f32::max);
+                let f = (k as f32 + 0.5) / largura as f32;
                 let px = e + f * (d - e);
-                fill(rf(px - 3.0, onda.top, px + 3.0, onda.bottom), amarelo, 3.0);
+                let h_ = (p.sqrt() * h_max).max(0.5);
+                let fora = a().corte.is_some_and(|(de, ate)| f < de || f > ate);
+                let cor = if fora { rgb(150, 150, 150, 0.35) } else if f <= ate_frac { kit::destaque() } else { tinta };
+                line(pt(px, meio_y - h_), pt(px, meio_y + h_), cor, 1.2);
             }
+        };
+        if let Some((de, ate)) = a().corte {
+            // aparando: a onda grande mostra a gravação inteira, com as duas alças
+            if !a().ver_texto {
+                barras_de(rf(onda.left, onda.top + 8.0, onda.right, onda.bottom - 8.0), 0.0);
+                let (e, d) = (onda.left + 6.0, onda.right - 6.0);
+                let amarelo = rgb(255, 204, 0, 1.0);
+                for f in [de, ate] {
+                    let px = e + f * (d - e);
+                    fill(rf(px - 3.0, onda.top, px + 3.0, onda.bottom), amarelo, 3.0);
+                }
+                cursor(e + frac * (d - e), kit::destaque());
+                a().hits.push((Alvo::Onda, onda));
+            }
+        } else {
+            if !a().ver_texto {
+                // a onda corre sob o cursor, parado no meio; cada barra é um pedaço fixo do tempo
+                let agora = x.formato.segundos(pos);
+                let dt = 3.5 / pps;
+                let dura = x.formato.segundos(x.pcm.len());
+                let mut k = ((agora - JANELA / 2.0).max(0.0) / dt).floor() as u64;
+                while (k as f64) * dt < dura && (k as f64) * dt <= agora + JANELA / 2.0 {
+                    let t = k as f64 * dt;
+                    let (b0, b1) = (x.formato.byte(t).min(x.pcm.len()), x.formato.byte(t + dt).min(x.pcm.len()));
+                    let px = meio + ((t - agora) * pps) as f32;
+                    k += 1;
+                    if px < onda.left || px > onda.right || b1 <= b0 {
+                        continue;
+                    }
+                    let h_ = (wav::pico(&x.pcm[b0..b1]).sqrt() * alt).max(0.5);
+                    line(pt(px, cy - h_), pt(px, cy + h_), tinta, 1.2);
+                }
+                regua(agora);
+                cursor(meio, kit::destaque());
+                a().hits.push((Alvo::Rolo, onda));
+            }
+            // a gravação inteira em miniatura: clicar ou arrastar leva o cursor para lá
+            fill(rf(x0, rr.top, x1, rr.bottom), fundo, 6.0);
+            let inteira = rf(x0, rr.top, x1, rr.bottom);
+            barras_de(inteira, -1.0);
+            let cx = x0 + 6.0 + frac * (x1 - x0 - 12.0);
+            line(pt(cx, rr.top - 2.0), pt(cx, rr.bottom + 2.0), kit::destaque(), 2.5);
+            a().onda = inteira;
+            a().hits.push((Alvo::Onda, inteira));
+            text("00:00", &fmt(10.5), rf(x0, rr.bottom + 2.0, x0 + 60.0, rr.bottom + 18.0), cinza);
+            let fim_t = x.formato.segundos(x.pcm.len()) as u64;
+            text(&format!("{:02}:{:02}", fim_t / 60, fim_t % 60), &fmt_wa(10.5, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING), rf(x1 - 60.0, rr.bottom + 2.0, x1, rr.bottom + 18.0), cinza);
         }
-        if !a().ver_texto {
-            let cx = e + frac * (d - e);
-            line(pt(cx, onda.top + 4.0), pt(cx, onda.bottom - 4.0), kit::destaque(), 2.0);
-            a().hits.push((Alvo::Onda, onda));
-        }
-        let t = format!("{} / {}", duracao(x.formato.segundos(pos)), duracao(x.formato.segundos(x.pcm.len())));
-        text(&t, &relogio, rf(x0, onda.bottom + 6.0, x1, onda.bottom + 56.0), tinta);
+        let cs = (x.formato.segundos(pos) * 100.0) as u64;
+        let t = if cs >= 360_000 {
+            format!("{}:{:02}:{:02}.{:02}", cs / 360_000, cs / 6000 % 60, cs / 100 % 60, cs % 100)
+        } else {
+            format!("{:02}:{:02}.{:02}", cs / 6000, cs / 100 % 60, cs % 100)
+        };
+        text(&t, &relogio, tempo_r, tinta);
         if let Some((de, ate)) = a().corte {
             let seg = x.formato.segundos(x.pcm.len()) * (ate - de) as f64;
             let salvar = cf!(tr("Salvar Cópia (%ls)"), duracao(seg));
@@ -976,7 +1050,10 @@ fn paint() {
         } else {
             let tocando = a().tocador.as_ref().is_some_and(|t| !t.pausado);
             botao(meio - 72.0, 20.0, "", Alvo::Voltar15, tinta, false);
-            botao(meio, 26.0, if tocando { "\u{E769}" } else { "\u{E768}" }, Alvo::Tocar, branco, true);
+            // tocar e pausar são só o desenho, grande, sem círculo
+            let r = rf(meio - 24.0, yb - 24.0, meio + 24.0, yb + 24.0);
+            text(if tocando { "\u{E769}" } else { "\u{E768}" }, &fmt_full(27.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false, Some(&icon_family())), r, tinta);
+            a().hits.push((Alvo::Tocar, r));
             botao(meio + 72.0, 20.0, "", Alvo::Avancar15, tinta, false);
             seta_15(pt(meio - 72.0, yb), false, tinta);
             seta_15(pt(meio + 72.0, yb), true, tinta);
@@ -1025,12 +1102,19 @@ fn seta_15(c: D2D_POINT_2F, horario: bool, cor: Cor) {
 /// a fração (0..1) da onda na posição x
 fn fracao(x: f32) -> f32 {
     let r = a().onda;
-    ((x - r.left - 10.0) / (r.right - r.left - 20.0).max(1.0)).clamp(0.0, 1.0)
+    ((x - r.left - 6.0) / (r.right - r.left - 12.0).max(1.0)).clamp(0.0, 1.0)
 }
 
 fn arrastar(x: f32) {
     let f = fracao(x);
     match a().arrasto {
+        Arrasto::Rolar(x_ini, byte) => {
+            let Some(x_) = &a().aberta else { return };
+            let dura = x_.formato.segundos(x_.pcm.len());
+            let pps = ((size().width - LADO) as f64 / JANELA).max(1.0);
+            let alvo = x_.formato.byte((x_.formato.segundos(byte) - (x - x_ini) as f64 / pps).min(dura)).min(x_.pcm.len());
+            ir_para(alvo);
+        }
         Arrasto::Cursor => {
             let Some(total) = a().aberta.as_ref().map(|x| x.pcm.len()) else { return };
             ir_para((total as f64 * f as f64) as usize);
@@ -1071,11 +1155,19 @@ fn acao(al: Alvo, r: RectF, x: f32) {
         Alvo::Nome => {
             let Some(p) = a().aberta.as_ref().map(|x| x.arquivo.clone()) else { return };
             let nome = p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            field_open(r, &nome, 18.0, true, |t, key| {
+            let meio_r = (r.left + r.right) / 2.0;
+            let r = rf(meio_r - 110.0, r.top + 4.0, meio_r + 110.0, r.bottom - 4.0);
+            field_open(r, &nome, 14.0, true, |t, key| {
                 if key != VK_ESCAPE.0 as i32 {
                     renomear(&t);
                 }
             });
+        }
+        Alvo::Rolo => {
+            a().arrasto = Arrasto::Rolar(x, posicao());
+            unsafe {
+                SetCapture(wnd());
+            }
         }
         Alvo::Onda => {
             a().arrasto = match a().corte {
@@ -1330,6 +1422,7 @@ fn main() {
     listar();
     abrir_primeira();
     set_bar_wanted(BARRA);
+    set_bar_sempre(); // o Gravador do Mac tem a barra unificada também no Sequoia
     let Some(h) = create_main("WacOSVoiceMemosJanela", &titulo(), proc_, 860, 560) else { std::process::exit(1) };
     show(h, SW_SHOWNORMAL);
     std::process::exit(run());

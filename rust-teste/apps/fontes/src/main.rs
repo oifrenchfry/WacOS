@@ -541,8 +541,8 @@ fn pintar_ficha(i: usize, sz_w: f32, sz_h: f32) {
     let w_ = sz_w - 24.0;
     let dark = dark();
     let mut y = BARRA + 12.0 - a().scroll;
-    text(&f.nome, &fmt_w(24.0, DWRITE_FONT_WEIGHT_BOLD), rf(x, y, w_, y + 34.0), tinta());
-    y += 40.0;
+    text(&f.nome, &fmt_wa(19.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER), rf(x, y, w_, y + 30.0), cinza());
+    y += 38.0;
     // faces: uma "pílula" por estilo, quebrando a linha
     let pf = fmt_wa(12.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
     let mut px = x;
@@ -602,7 +602,7 @@ fn pintar_ficha(i: usize, sz_w: f32, sz_h: f32) {
     let caixa_topo = y;
     if let Some(tf) = formato(&f.nome, &face, tam) {
         unsafe {
-            let _ = tf.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            let _ = tf.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             let _ = tf.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
             let t = w(&amostra);
             if let Ok(l) = dw().CreateTextLayout(&t, &tf, (w_ - x).max(40.0), 100_000.0) {
@@ -673,27 +673,47 @@ fn paint() {
     fill(rf(0.0, 0.0, LADO, sz.height), sidebar_color(), 0.0);
     fill(rf(LADO - 0.5, 0.0, LADO, sz.height), fio, 0.0);
     let linha = fmt(13.0);
+    let icones_l = fmt_full(13.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false, Some(&icon_family()));
     let mut y = BARRA;
-    let mut lista = vec![(TODAS, tr("Todas as Fontes")), (USUARIO, tr("Minhas Fontes")), (FAVORITAS, tr("Favoritas")), (MONO, tr("Largura Fixa"))];
+    let mut titulo = tr("Todas as Fontes");
+    // três grupos, como no Catálogo de Fontes do Mac: as fixas, as inteligentes e as coleções
+    let mut fixas = vec![(TODAS, tr("Todas as Fontes"), "\u{E8D2}"), (USUARIO, tr("Minhas Fontes"), "\u{E77B}"), (FAVORITAS, tr("Favoritas"), "\u{E734}")];
     if !a().desativadas.is_empty() {
-        lista.push((DESATIVADAS, tr("Desativadas")));
+        fixas.push((DESATIVADAS, tr("Desativadas"), "\u{E8F8}"));
     }
-    lista.extend(a().colecoes.iter().enumerate().map(|(k, c)| (COLECAO + k, c.nome.clone())));
-    for (i, nome) in lista {
-        let r = rf(8.0, y, LADO - 8.0, y + 28.0);
-        let on = i == a().colecao;
-        if on {
-            fill(r, kit::destaque(), 6.0);
+    let mut inteligentes = vec![(MONO, tr("Largura Fixa"), "\u{E713}")];
+    let mut normais = Vec::new();
+    for (k, c) in a().colecoes.iter().enumerate() {
+        if c.regra.is_some() {
+            inteligentes.push((COLECAO + k, c.nome.clone(), "\u{E713}"));
+        } else {
+            normais.push((COLECAO + k, c.nome.clone(), "\u{E8B7}"));
         }
-        text(&nome, &linha, rf(r.left + 10.0, r.top, r.right - 6.0, r.bottom), if on { rgb(255, 255, 255, 1.0) } else { tinta() });
-        a().hits.push((Alvo::Colecao(i), r));
-        y += 30.0;
     }
-    let r = rf(8.0, y + 4.0, LADO - 8.0, y + 30.0);
+    for (cabecalho, grupo) in [(None, fixas), (Some(tr("Coleções Inteligentes")), inteligentes), (Some(tr("Coleções")), normais)] {
+        if grupo.is_empty() {
+            continue;
+        }
+        if let Some(t) = cabecalho {
+            text(&t, &fmt_w(11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD), rf(18.0, y + 8.0, LADO - 8.0, y + 26.0), cinza());
+            y += 28.0;
+        }
+        for (i, nome, ic) in grupo {
+            let r = rf(8.0, y, LADO - 8.0, y + 28.0);
+            if i == a().colecao {
+                // a escolhida: fundo cinza, como na barra lateral do Mac
+                fill(r, if dark { rgb(255, 255, 255, 0.13) } else { rgb(0, 0, 0, 0.09) }, 6.0);
+                titulo = nome.clone();
+            }
+            text(ic, &icones_l, rf(r.left + 6.0, r.top, r.left + 24.0, r.bottom), kit::destaque());
+            text(&nome, &linha, rf(r.left + 30.0, r.top, r.right - 6.0, r.bottom), tinta());
+            a().hits.push((Alvo::Colecao(i), r));
+            y += 29.0;
+        }
+    }
+    let r = rf(8.0, y + 6.0, LADO - 8.0, y + 32.0);
     text(&format!("+  {}", tr("Nova Coleção")), &fmt(12.0), rf(r.left + 10.0, r.top, r.right, r.bottom), cinza());
     a().hits.push((Alvo::NovaColecao, r));
-    let n = visiveis().len();
-    text(&cf!(tr("%d famílias"), n as i32), &fmt(11.0), rf(18.0, sz.height - 26.0, LADO - 8.0, sz.height - 8.0), cinza());
 
     let icones = fmt_full(14.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false, Some(&icon_family()));
     let botao = |x: f32, ic: &str, alvo: Alvo, cor: Cor| {
@@ -715,12 +735,23 @@ fn paint() {
             botao(x0 + 164.0, "\u{E74D}", Alvo::Remover, tinta());
         }
     } else {
-        botao(x0, "\u{E710}", Alvo::Mais, tinta());
+        let tf = fmt_w(13.0, DWRITE_FONT_WEIGHT_BOLD);
+        let cont = cf!(tr("%d famílias"), visiveis().len() as i32);
+        let lt = text_w(&tf, &titulo).max(text_w(&fmt(11.0), &cont)).min(160.0) + 4.0;
+        text(&titulo, &tf, rf(x0 + 2.0, 8.0, x0 + 2.0 + lt, 27.0), tinta());
+        text(&cont, &fmt(11.0), rf(x0 + 2.0, 26.0, x0 + 2.0 + lt, 43.0), cinza());
+        botao(x0 + lt + 10.0, "\u{E710}", Alvo::Mais, tinta());
+    }
+    let larg = (sz.width - LADO - 360.0).clamp(120.0, 220.0);
+    if a().aberta.is_none() {
         for (k, (ic, m)) in [("\u{F0E2}", Modo::Grade), ("\u{E8D2}", Modo::Amostra), ("\u{E8FD}", Modo::Lista)].into_iter().enumerate() {
-            botao(x0 + 56.0 + k as f32 * 36.0, ic, Alvo::Vista(m), if a().modo == m { kit::destaque() } else { tinta() });
+            let x = sz.width - CAMPO_BARRA_DIR - larg - 118.0 + k as f32 * 36.0;
+            if a().modo == m {
+                fill(rf(x, 12.0, x + 32.0, 40.0), if dark { rgb(255, 255, 255, 0.13) } else { rgb(0, 0, 0, 0.08) }, 6.0);
+            }
+            botao(x, ic, Alvo::Vista(m), tinta());
         }
     }
-    let larg = 220.0f32.min(sz.width * 0.3);
     let cr = rf(sz.width - CAMPO_BARRA_DIR - larg, 10.0, sz.width - CAMPO_BARRA_DIR, 42.0);
     glass_field(cr, dark);
     icon_search(pt(cr.left + 17.0, 26.0), cinza(), 0.9);
@@ -942,6 +973,7 @@ fn main() {
         copiado: None,
     });
     set_bar_wanted(BARRA);
+    set_bar_sempre(); // o Catálogo de Fontes do Mac tem a barra unificada também no Sequoia
     let Some(h) = create_main("WacOSFontBookJanela", &tr("Catálogo de Fontes"), proc_, 920, 620) else { std::process::exit(1) };
     unsafe {
         DragAcceptFiles(h, true);

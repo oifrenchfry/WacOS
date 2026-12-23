@@ -2033,3 +2033,5 @@
 { L"2A", L"2Y" },
 { L"10A", L"10Y" },
 { L"Tudo", L"All" },
+{ L"Coleções", L"Collections" },
+{ L"Coleções Inteligentes", L"Smart Collections" },
