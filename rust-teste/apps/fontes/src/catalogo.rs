@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
-use comum::app2d::dw;
+use comum::app2d::{dw, read_lines, write_lines};
 use comum::windows::core::*;
 use comum::windows::Win32::Foundation::*;
 use comum::windows::Win32::Graphics::DirectWrite::*;
@@ -195,6 +195,15 @@ pub fn instalar(origem: &Path) -> std::result::Result<(), String> {
         }
         AddFontResourceW(pc(&caminho));
     }
+    // instalada de novo: deixa de constar como desativada
+    let mut d = desativadas();
+    let destino = destino.to_string_lossy();
+    if d.iter().any(|x| x.arquivos.iter().any(|(_, p)| p.eq_ignore_ascii_case(&destino))) {
+        for x in &mut d {
+            x.arquivos.retain(|(_, p)| !p.eq_ignore_ascii_case(&destino));
+        }
+        guardar_desativadas(&d);
+    }
     avisar_mudanca();
     Ok(())
 }
@@ -286,4 +295,129 @@ pub fn remover(f: &Familia) -> bool {
     }
     avisar_mudanca();
     ok
+}
+
+/// o Windows ainda entende o arquivo
+pub fn abre(p: &Path) -> bool {
+    conferir(p).is_some()
+}
+
+// ---- desativadas: fora do registro (nenhum app as vê), mas o arquivo continua onde estava
+const DESATIVADAS: &str = "fontes-desativadas.txt";
+
+pub struct Desativada {
+    pub familia: String,
+    /// (nome do valor no registro, arquivo)
+    pub arquivos: Vec<(String, String)>,
+}
+
+/// uma linha por arquivo: família, valor no registro, caminho
+pub fn desativadas() -> Vec<Desativada> {
+    let mut v: Vec<Desativada> = Vec::new();
+    for l in read_lines(&data_path(DESATIVADAS)) {
+        let p: Vec<&str> = l.split('\t').collect();
+        if p.len() < 3 || !do_usuario(p[2]) || !Path::new(p[2]).exists() {
+            continue;
+        }
+        let par = (p[1].to_string(), p[2].to_string());
+        match v.iter_mut().find(|d| d.familia == p[0]) {
+            Some(d) => d.arquivos.push(par),
+            None => v.push(Desativada { familia: p[0].to_string(), arquivos: vec![par] }),
+        }
+    }
+    v.sort_by_key(|d| d.familia.to_lowercase());
+    v
+}
+
+fn guardar_desativadas(v: &[Desativada]) {
+    let linhas: Vec<String> = v.iter().flat_map(|d| d.arquivos.iter().map(move |(n, p)| format!("{}\t{n}\t{p}", d.familia))).collect();
+    write_lines(&data_path(DESATIVADAS), &linhas);
+}
+
+/// false: não saiu do registro
+pub fn desativar(f: &Familia) -> bool {
+    let mut arquivos: Vec<String> = f.faces.iter().map(|x| x.arquivo.clone()).filter(|p| do_usuario(p)).collect();
+    arquivos.sort();
+    arquivos.dedup();
+    let mut ok = !arquivos.is_empty();
+    let mut pares = Vec::new();
+    for p in arquivos {
+        let caminho = wz(&p);
+        unsafe {
+            for v in valores_de(&p) {
+                pares.push((from_w(&v), p.clone()));
+                ok &= RegDeleteKeyValueW(HKEY_CURRENT_USER, CHAVE, pc(&v)) == ERROR_SUCCESS;
+            }
+            let _ = RemoveFontResourceW(pc(&caminho));
+        }
+    }
+    if !pares.is_empty() {
+        let mut v = desativadas();
+        v.retain(|d| d.familia != f.nome);
+        v.push(Desativada { familia: f.nome.clone(), arquivos: pares });
+        guardar_desativadas(&v);
+    }
+    avisar_mudanca();
+    ok
+}
+
+pub fn ativar(familia: &str) -> bool {
+    let mut v = desativadas();
+    let Some(i) = v.iter().position(|d| d.familia == familia) else { return false };
+    let mut ok = true;
+    for (nome, p) in &v[i].arquivos {
+        let caminho = wz(p);
+        let n = wz(nome);
+        unsafe {
+            ok &= RegSetKeyValueW(HKEY_CURRENT_USER, CHAVE, pc(&n), REG_SZ.0, Some(caminho.as_ptr() as *const c_void), (caminho.len() * 2) as u32) == ERROR_SUCCESS;
+            AddFontResourceW(pc(&caminho));
+        }
+    }
+    if ok {
+        v.remove(i);
+        guardar_desativadas(&v);
+    }
+    avisar_mudanca();
+    ok
+}
+
+/// apaga de vez uma fonte desativada
+pub fn remover_desativada(familia: &str) -> bool {
+    let mut v = desativadas();
+    let Some(i) = v.iter().position(|d| d.familia == familia) else { return false };
+    let mut ok = true;
+    for (_, p) in &v[i].arquivos {
+        ok &= para_lixeira(p) || guardar(p);
+    }
+    v.remove(i);
+    guardar_desativadas(&v);
+    ok
+}
+
+/// os caracteres que a face tem (do plano básico), para a grade de caracteres
+pub fn caracteres(familia: &str, peso: DWRITE_FONT_WEIGHT, largura: DWRITE_FONT_STRETCH, inclinacao: DWRITE_FONT_STYLE) -> Vec<char> {
+    let mut v = Vec::new();
+    unsafe {
+        let mut col: Option<IDWriteFontCollection> = None;
+        if dw().GetSystemFontCollection(&mut col, false).is_err() {
+            return v;
+        }
+        let Some(col) = col else { return v };
+        let n = wz(familia);
+        let (mut i, mut ha) = (0u32, BOOL(0));
+        if col.FindFamilyName(pc(&n), &mut i, &mut ha).is_err() || !ha.as_bool() {
+            return v;
+        }
+        let Ok(font) = col.GetFontFamily(i).and_then(|f| f.GetFirstMatchingFont(peso, largura, inclinacao)) else { return v };
+        for c in 0x21u32..=0xFFFF {
+            let Some(ch) = char::from_u32(c) else { continue };
+            if !ch.is_control() && font.HasCharacter(c).is_ok_and(|b| b.as_bool()) {
+                v.push(ch);
+                if v.len() >= 3000 {
+                    break;
+                }
+            }
+        }
+    }
+    v
 }
