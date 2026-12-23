@@ -733,7 +733,7 @@ fn barra_lateral(altura: f32, c: &Cores) {
     y += 40.0;
     text(&tr("Biblioteca"), &fmt_w(11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD), rf(18.0, y, LADO, y + 16.0), c.cinza);
     y += 20.0;
-    linha(y, &tr("Programas"), vista == Vista::Programas, Alvo::Aba(1), 10.0);
+    linha(y, &tr_pick("Programas", "Shows"), vista == Vista::Programas, Alvo::Aba(1), 10.0);
     y += 30.0;
     linha(y, &tr("Episódios Recentes"), vista == Vista::Recentes, Alvo::Aba(2), 10.0);
     y += 40.0;
@@ -754,7 +754,7 @@ fn tocador(largura: f32, altura: f32, c: &Cores) {
     fill(rf(LADO, topo, largura, altura), if c.escuro { rgb(44, 44, 46, 1.0) } else { rgb(248, 248, 250, 1.0) }, 0.0);
     fill(rf(LADO, topo, largura, topo + 0.5), c.fio, 0.0);
     arte(&u.capa, rf(LADO + 14.0, topo + 12.0, LADO + 68.0, topo + 66.0), 6.0);
-    let info_fim = (LADO + 300.0).min(largura * 0.45);
+    let info_fim = (LADO + 300.0).min(LADO + (largura - LADO) * 0.42);
     text(&u.titulo, &fmt_w(12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD), rf(LADO + 80.0, topo + 18.0, info_fim, topo + 37.0), c.tinta);
     let sub = if a().erro_audio { tr("Não foi possível tocar este episódio") } else { u.programa.clone() };
     text(&sub, &fmt(11.5), rf(LADO + 80.0, topo + 39.0, info_fim, topo + 56.0), if a().erro_audio { rgb(255, 59, 48, 1.0) } else { c.cinza });
@@ -852,7 +852,7 @@ fn paint() {
             }
         }
         Vista::Programas => {
-            titulo_grande(&tr("Programas"), x0, x1, y, &c);
+            titulo_grande(&tr_pick("Programas", "Shows"), x0, x1, y, &c);
             let v = a().guardados.seguidos.clone();
             if v.is_empty() {
                 aviso(&tr("Os programas que você seguir aparecem aqui"), x0, x1, y + 100.0, &c);

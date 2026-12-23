@@ -648,7 +648,7 @@ fn desenhar_leitor(escuro: bool) {
     }
     if paginas > 0 {
         let i = capitulo_atual();
-        let total = Biblioteca::progresso(&Obra { capitulo: i, fracao: (pagina + 1) as f32 / paginas as f32, ..Default::default() }, n);
+        let total = Biblioteca::progresso(&Obra { capitulo: i, fracao: pagina as f32 / paginas as f32, ..Default::default() }, n);
         let t = cf!(tr("Página %d de %d do capítulo · %d%% do livro"), pagina as i32 + 1, paginas as i32, total as i32);
         text(&t, &fmt_wa(11.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER), rf(0.0, sz.height - PE, sz.width, sz.height - 4.0), cinza);
     }
