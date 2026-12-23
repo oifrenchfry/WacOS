@@ -465,7 +465,8 @@ fn allowed(h: HWND, pid: u32, is32: &mut bool) -> Permissao {
         r.chromium = r.ok && jogos::programa_chromium(&path);
         // janela sem borda cobrindo o monitor de um programa que não é navegador: jogo em "tela cheia sem borda"
         let sty = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32);
-        if r.ok && !r.chromium && IsWindowVisible(h).as_bool() && !sty.contains(WS_CAPTION) && cobre_monitor(h) {
+        let posta_por_nos = !GetPropW(h, w!("WacOSTelaCheia")).0.is_null(); // espaco_cheio.rs
+        if r.ok && !r.chromium && !posta_por_nos && IsWindowVisible(h).as_bool() && !sty.contains(WS_CAPTION) && cobre_monitor(h) {
             r.ok = false;
             por = "tela cheia sem borda";
         }

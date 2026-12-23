@@ -2289,7 +2289,11 @@ unsafe fn on_lbutton_up(h: HWND, w: WPARAM, l: LPARAM) {
                 1 => {
                     let _ = ShowWindow(h, SW_MINIMIZE);
                 }
-                _ => toggle_max(h),
+                _ => {
+                    if !ampliacao::verde_tela_cheia(h) {
+                        toggle_max(h);
+                    }
+                }
             }
         }
         return;

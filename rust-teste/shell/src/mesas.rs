@@ -178,6 +178,89 @@ pub fn remove(index: usize) -> bool {
     let fallback = &d[if index > 0 { index - 1 } else { 1 }]; // as janelas vão para a mesa vizinha, como no Mac
     unsafe { m.RemoveDesktop(d[index].as_raw(), fallback.as_raw()).is_ok() }
 }
+// ---- Espaços de tela cheia (tela_cheia.rs): pelo ID da Mesa, que não muda quando outra é criada ou apagada
+
+fn id_de(d: &IVD) -> Option<GUID> {
+    let mut g = GUID::zeroed();
+    (unsafe { d.GetID(&mut g).is_ok() } && g != GUID::zeroed()).then_some(g)
+}
+fn achar<'a>(desks: &'a [IVD], id: GUID) -> Option<&'a IVD> {
+    desks.iter().find(|d| id_de(d) == Some(id))
+}
+unsafe fn leva(m: &IVDMI, h: HWND, destino: &IVD) -> bool {
+    let Some(c) = service_provider().and_then(|sp| query::<IAVC>(&sp, &IAVC::IID)) else { return false };
+    let mut view: *mut c_void = std::ptr::null_mut();
+    if c.GetViewForHwnd(h, &mut view).is_err() || view.is_null() {
+        return false;
+    }
+    let v = IUnknown::from_raw(view);
+    m.MoveViewToDesktop(v.as_raw(), destino.as_raw()).is_ok()
+}
+/// a Mesa onde a janela está
+pub fn mesa_da_janela(h: HWND) -> Option<GUID> {
+    let id = unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL).ok().and_then(|v| v.GetWindowDesktopId(h).ok()) };
+    id.filter(|g| *g != GUID::zeroed())
+}
+/// a Mesa ainda existe? (pelo registro; vazio = o Windows não diz, vale que sim)
+pub fn existe(id: GUID) -> bool {
+    let ids = registry_ids();
+    ids.is_empty() || ids.contains(&id)
+}
+/// cria uma Mesa ao lado da atual, leva a janela para ela e vai para lá; devolve (a nova, a de onde a janela saiu).
+/// None (e nada muda) sem a interface interna ou se a janela não puder ser movida.
+pub fn criar_espaco(h: HWND) -> Option<(GUID, GUID)> {
+    let origem = mesa_da_janela(h)?;
+    let (m, desks) = open()?;
+    let mut p: *mut c_void = std::ptr::null_mut();
+    if !unsafe { m.CreateDesktop(&mut p).is_ok() } || p.is_null() {
+        return None;
+    }
+    let nova = unsafe { IVD::from_raw(p) };
+    let id = id_de(&nova);
+    let Some(id) = id.filter(|_| unsafe { leva(&m, h, &nova) }) else {
+        if let Some(o) = achar(&desks, origem) {
+            unsafe {
+                let _ = m.RemoveDesktop(nova.as_raw(), o.as_raw());
+            }
+        }
+        log!("mesas: a janela não pôde ir para uma Mesa nova");
+        return None;
+    };
+    unsafe {
+        // como no Mac, o Espaço da tela cheia fica logo à direita da área de onde a janela saiu
+        if let Some(i) = desks.iter().position(|d| id_de(d) == Some(origem)) {
+            let _ = m.MoveDesktop(nova.as_raw(), i as i32 + 1);
+        }
+        let _ = m.SwitchDesktop(nova.as_raw());
+    }
+    Some((id, origem))
+}
+/// leva a janela para a Mesa `id`
+pub fn levar(h: HWND, id: GUID) -> bool {
+    let Some((m, desks)) = open() else { return false };
+    achar(&desks, id).is_some_and(|d| unsafe { leva(&m, h, d) })
+}
+/// vai para a Mesa `id`
+pub fn ir(id: GUID) -> bool {
+    let Some((m, desks)) = open() else { return false };
+    achar(&desks, id).is_some_and(|d| unsafe { m.SwitchDesktop(d.as_raw()).is_ok() })
+}
+/// a Mesa na tela agora
+pub fn atual() -> Option<GUID> {
+    let (m, _) = open()?;
+    let mut p: *mut c_void = std::ptr::null_mut();
+    if !unsafe { m.GetCurrentDesktop(&mut p).is_ok() } || p.is_null() {
+        return None;
+    }
+    id_de(&unsafe { IVD::from_raw(p) })
+}
+/// apaga a Mesa `id`; o que ainda estiver nela vai para `destino` (ou para a primeira que houver)
+pub fn apagar(id: GUID, destino: GUID) -> bool {
+    let Some((m, desks)) = open() else { return false };
+    let Some(d) = achar(&desks, id) else { return false };
+    let Some(para) = achar(&desks, destino).filter(|_| destino != id).or_else(|| desks.iter().find(|x| id_de(x) != Some(id))) else { return false };
+    unsafe { m.RemoveDesktop(d.as_raw(), para.as_raw()).is_ok() }
+}
 }
 #[allow(unused_imports)] // nem todo uso passa por aqui
-pub use iface::{create, move_window, remove, switch, switch_to_window};
+pub use iface::{apagar, atual, create, criar_espaco, existe, ir, levar, mesa_da_janela, move_window, remove, switch, switch_to_window};

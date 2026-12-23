@@ -96,7 +96,7 @@ fn candidate(h: HWND) -> bool {
         if !IsWindow(h).as_bool() || GetAncestor(h, GA_ROOT) != h || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || IsZoomed(h).as_bool() {
             return false;
         }
-        if sem_borda_cobrindo(h) || jogo_do_tamanho_do_monitor(h) {
+        if crate::espaco_cheio::contem(h) || sem_borda_cobrindo(h) || jogo_do_tamanho_do_monitor(h) {
             return false; // tela cheia sem borda (jogo): fica onde o programa pôs
         }
         if crate::janelas::fora_de_tudo(h) {
