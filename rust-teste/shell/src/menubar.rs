@@ -190,6 +190,21 @@ struct Hit {
 struct BarState {
     s: ui::Surface,
     hits: Vec<Hit>,
+    /// onde o relógio ficou no último desenho inteiro (None = só dá para redesenhar a barra toda)
+    relogio: Option<Relogio>,
+}
+/// o que render_relogio precisa para repintar só a data/hora
+#[derive(Clone)]
+struct Relogio {
+    x0: f32,
+    x1: f32,
+    /// a largura reservada para o texto
+    largura: f32,
+    margem: f32,
+    escala: f32,
+    escuro: bool,
+    cor: Cor,
+    tf: IDWriteTextFormat,
 }
 /// o estado (globais g_* do C++), só da thread da interface
 struct St {
@@ -235,6 +250,10 @@ struct St {
     max_mon: HMONITOR,
     revelada: bool,
     last_sig: String,
+    /// o texto do relógio no último desenho, à parte de last_sig: quando só ele muda, repinta só o relógio
+    last_hora: String,
+    /// GetTickCount64 do último desenho inteiro de todas as barras
+    ultima_cheia: u64,
     /// modo foto: largura e altura da barra (DIP)
     foto: Option<(f32, f32)>,
 }
@@ -279,6 +298,8 @@ fn s() -> &'static mut St {
         max_mon: HMONITOR::default(),
         revelada: false,
         last_sig: String::new(),
+        last_hora: String::new(),
+        ultima_cheia: 0,
         foto: None,
     })
 }
@@ -2003,6 +2024,90 @@ pub fn render() {
     }
     ui::end(&mut bs().s, false, POINT::default());
 }
+/// o fundo da barra (tinta, gradiente do Leopard, linha do System 1, fio do Liquid Glass); devolve o pincel
+unsafe fn fundo_da_barra(rt: &ID2D1RenderTarget, ww: f32, hh: f32, sc: f32, dark: bool) -> Option<ID2D1SolidColorBrush> {
+    let leo = liquid::leopard();
+    let s1 = liquid::system1();
+    let liq = backdrop::liquid();
+    let bg_on = bar_background();
+    let mut veil = if dark { col(0.06, 0.06, 0.07, 0.18) } else { col(1.0, 1.0, 1.0, 0.26) };
+    if liq && !backdrop::current().tinted {
+        veil.a *= 0.35;
+    }
+    if !bg_on || leo {
+        veil.a = 0.0;
+    }
+    if s1 {
+        veil = col(1.0, 1.0, 1.0, 1.0); // System 1: branco chapado
+    }
+    let br = rt.CreateSolidColorBrush(&veil, None).ok()?;
+    // na foto, o fundo da barra é o acrílico do DWM: uma faixa do papel de parede desfocado com a tinta
+    if ui::em_foto() && bg_on && !leo && !s1 {
+        if let Ok(dc) = rt.cast::<ID2D1DeviceContext>() {
+            crate::backdrop::foto_vidro(&dc, rf(0.0, 0.0, ww, hh), 0.0, if ui::dark() { col(0.08, 0.08, 0.08, 0.25) } else { col(0.96, 0.96, 0.96, 0.33) });
+        }
+    }
+    rt.FillRectangle(&rf(0.0, 0.0, ww, hh), &br); // tinta leve por cima do acrílico
+    if leo {
+        // Leopard: a barra translúcida do 10.5 — 248 no alto -> 214 embaixo, o fio de luz e a linha escura embaixo
+        let px = 1.0 / sc;
+        let op = if shell::setting("barra_translucida", "1") == "1" { 1.0 } else { 1.12 };
+        let (a0, a1) = if op > 1.0 { (1.0, 1.0) } else { (0.74, 0.70) };
+        if let Some(lb) = gradient(rt, &[(0.0, col(248.0 / 255.0, 248.0 / 255.0, 248.0 / 255.0, a0)), (1.0, col(214.0 / 255.0, 214.0 / 255.0, 214.0 / 255.0, a1))], pt(0.0, 0.0), pt(0.0, hh)) {
+            rt.FillRectangle(&rf(0.0, 0.0, ww, hh), &lb);
+        }
+        br.SetColor(&col(1.0, 1.0, 1.0, 0.75));
+        rt.FillRectangle(&rf(0.0, 0.0, ww, px), &br);
+        br.SetColor(&col(0.0, 0.0, 0.0, 0.62));
+        rt.FillRectangle(&rf(0.0, hh - px, ww, hh), &br);
+    }
+    if s1 {
+        // System 1: a linha preta de 1 pixel embaixo
+        let px = (1.0 / sc).max(1.0 / sc);
+        br.SetColor(&col(0.0, 0.0, 0.0, 1.0));
+        rt.FillRectangle(&rf(0.0, hh - px, ww, hh), &br);
+    }
+    if liq && bg_on {
+        // Liquid Glass: só um fio fraco embaixo, como no Tahoe
+        br.SetColor(&col(1.0, 1.0, 1.0, if dark { 0.08 } else { 0.18 }));
+        rt.FillRectangle(&rf(0.0, hh - 1.0 / sc, ww, hh), &br);
+    }
+    Some(br)
+}
+/// issue #331: a largura do relógio como se cada algarismo fosse o mais largo (a fonte é proporcional): com os
+/// segundos, o "1" e o "8" mudavam a largura a cada segundo e tudo à esquerda do relógio tremia
+fn reserva_relogio(tf: &IDWriteTextFormat, t: &str) -> f32 {
+    let com = |d: char| -> String { t.chars().map(|c| if c.is_ascii_digit() { d } else { c }).collect() };
+    ui::text_width(tf, t).max(ui::text_width(tf, &com('0'))).max(ui::text_width(tf, &com('8')))
+}
+/// o relógio está com o destaque (Central de Notificações aberta ou um aviso na tela)?
+fn relogio_aceso() -> bool {
+    notificacoes::is_open() || (liquid::on() && notificacoes::banner_visible())
+}
+/// Só a data/hora mudou (os segundos): repinta a faixa dela por cima do último desenho, sem refazer a barra inteira.
+/// false = precisa da barra toda
+unsafe fn render_relogio() -> bool {
+    let bar = cur();
+    let Some(c) = bs().relogio.clone() else { return false };
+    let (rw, rh, sc) = bar_size(bar);
+    if (rw as i32, rh as i32) != (bs().s.w, bs().s.h) || sc != c.escala || relogio_aceso() {
+        return false;
+    }
+    let t = clock_text();
+    if (reserva_relogio(&c.tf, &t) - c.largura).abs() > 0.01 {
+        return false;
+    }
+    // começa 4 para dentro: a bolinha do microfone/câmera fica em cima da borda esquerda do relógio
+    let rc = RECT { left: ((c.x0 + 4.0) * sc).floor() as i32, top: 0, right: (c.x1 * sc).ceil() as i32, bottom: rh as i32 };
+    let Some(rt) = ui::begin_pedaco(&mut bs().s, &rc) else { return false };
+    let br = fundo_da_barra(&rt, rw / sc, rh / sc, sc, c.escuro);
+    if let Some(br) = &br {
+        br.SetColor(&c.cor);
+        let tw = ui::text_width(&c.tf, &t);
+        txt(&rt, &t, &c.tf, rf(c.x1 - c.margem - tw, 0.0, c.x1, rh / sc), br);
+    }
+    ui::end_pedaco(&mut bs().s, &rc) && br.is_some()
+}
 unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32) {
     let (ww, hh) = (wd, hd);
     let mut dark = ui::dark();
@@ -2048,50 +2153,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
         fgc = col(0.0, 0.0, 0.0, 1.0);
     }
     *COR_TEXTO.get() = fgc;
-    let liq = backdrop::liquid();
-    let bg_on = bar_background();
-    let mut veil = if dark { col(0.06, 0.06, 0.07, 0.18) } else { col(1.0, 1.0, 1.0, 0.26) };
-    if liq && !backdrop::current().tinted {
-        veil.a *= 0.35;
-    }
-    if !bg_on || leo {
-        veil.a = 0.0;
-    }
-    if s1 {
-        veil = col(1.0, 1.0, 1.0, 1.0); // System 1: branco chapado
-    }
-    let Ok(br) = rt.CreateSolidColorBrush(&veil, None) else { return };
-    // na foto, o fundo da barra é o acrílico do DWM: uma faixa do papel de parede desfocado com a tinta
-    if ui::em_foto() && bg_on && !leo && !s1 {
-        if let Ok(dc) = rt.cast::<ID2D1DeviceContext>() {
-            crate::backdrop::foto_vidro(&dc, rf(0.0, 0.0, ww, hh), 0.0, if ui::dark() { col(0.08, 0.08, 0.08, 0.25) } else { col(0.96, 0.96, 0.96, 0.33) });
-        }
-    }
-    rt.FillRectangle(&rf(0.0, 0.0, ww, hh), &br); // tinta leve por cima do acrílico
-    if leo {
-        // Leopard: a barra translúcida do 10.5 — 248 no alto -> 214 embaixo, o fio de luz e a linha escura embaixo
-        let px = 1.0 / sc;
-        let op = if shell::setting("barra_translucida", "1") == "1" { 1.0 } else { 1.12 };
-        let (a0, a1) = if op > 1.0 { (1.0, 1.0) } else { (0.74, 0.70) };
-        if let Some(lb) = gradient(rt, &[(0.0, col(248.0 / 255.0, 248.0 / 255.0, 248.0 / 255.0, a0)), (1.0, col(214.0 / 255.0, 214.0 / 255.0, 214.0 / 255.0, a1))], pt(0.0, 0.0), pt(0.0, hh)) {
-            rt.FillRectangle(&rf(0.0, 0.0, ww, hh), &lb);
-        }
-        br.SetColor(&col(1.0, 1.0, 1.0, 0.75));
-        rt.FillRectangle(&rf(0.0, 0.0, ww, px), &br);
-        br.SetColor(&col(0.0, 0.0, 0.0, 0.62));
-        rt.FillRectangle(&rf(0.0, hh - px, ww, hh), &br);
-    }
-    if s1 {
-        // System 1: a linha preta de 1 pixel embaixo
-        let px = (1.0 / sc).max(1.0 / sc);
-        br.SetColor(&col(0.0, 0.0, 0.0, 1.0));
-        rt.FillRectangle(&rf(0.0, hh - px, ww, hh), &br);
-    }
-    if liq && bg_on {
-        // Liquid Glass: só um fio fraco embaixo, como no Tahoe
-        br.SetColor(&col(1.0, 1.0, 1.0, if dark { 0.08 } else { 0.18 }));
-        rt.FillRectangle(&rf(0.0, hh - 1.0 / sc, ww, hh), &br);
-    }
+    let Some(br) = fundo_da_barra(rt, ww, hh, sc, dark) else { return };
     bs().hits.clear();
     // embaixo, o meio da linha é do Dock: a esquerda acaba em lim_e e a direita começa em lim_d
     let (mut lim_e, mut lim_d) = (ww, 0.0f32);
@@ -2142,7 +2204,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
         bs().hits.push(Hit { r, kind: k, index: i });
         let lit = (k == Kind::Sound && (som::is_open() || som::hud_lit()))
             || (k == Kind::Cc && central::is_open())
-            || (k == Kind::Clock && (notificacoes::is_open() || (liquid::on() && notificacoes::banner_visible())))
+            || (k == Kind::Clock && relogio_aceso())
             || (k == Kind::Spot && spotlight::is_open())
             || (k == Kind::Siri && siri::aberta())
             || (k == Kind::Ia && crate::ia_painel::is_open())
@@ -2261,24 +2323,22 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
         }
     }
     {
-        // issue #331: a largura do relógio como se cada algarismo fosse o mais largo (a fonte é proporcional): com os
-        // segundos, o "1" e o "8" mudavam a largura a cada segundo e tudo à esquerda do relógio tremia
-        let reserva = |t: &str| {
-            let com = |d: char| -> String { t.chars().map(|c| if c.is_ascii_digit() { d } else { c }).collect() };
-            ui::text_width(&tf_n, t).max(ui::text_width(&tf_n, &com('0'))).max(ui::text_width(&tf_n, &com('8')))
-        };
         let mut t = clock_text();
-        let mut w_ = reserva(&t) + 2.0 * padd;
+        let mut w_ = reserva_relogio(&tf_n, &t) + 2.0 * padd;
+        let mut inteiro = true;
         if r - w_ - (18.0 + 2.0 * padd) < lim_d {
             // embaixo com pouco espaço: só a hora, para a Central de Controle caber
             t = shell::hora(&comum::util::agora_local(), false, true);
-            w_ = reserva(&t) + 2.0 * padd;
+            w_ = reserva_relogio(&tf_n, &t) + 2.0 * padd;
+            inteiro = false;
         }
         add(rf(r - w_, 0.0, r, hh), Kind::Clock, 0);
         br.SetColor(&fg_or_lit());
         // alinhado à direita dentro da reserva (como no Mac): a sobra fica do lado de dentro
         let tw = ui::text_width(&tf_n, &t);
         txt(rt, &t, &tf_n, rf(r - padd - tw, 0.0, r, hh), &br);
+        // o System 1 (1 bit, tela própria) e a barra estreita seguem redesenhando tudo
+        bs().relogio = (inteiro && !s1 && !relogio_aceso()).then(|| Relogio { x0: r - w_, x1: r, largura: w_ - 2.0 * padd, margem: padd, escala: sc, escuro: dark, cor: fgc, tf: tf_n.clone() });
         r -= w_;
     }
     // System 1: à direita só o relógio. Os símbolos modernos (rede, bateria, Central, bandeja...) são medidos como
@@ -3812,6 +3872,22 @@ pub fn render_all() {
     s().cur = HWND::default();
     render();
     s().cur = keep;
+    s().ultima_cheia = unsafe { GetTickCount64() };
+}
+/// o mesmo que render_all, só para a data/hora; false se alguma barra precisa do desenho inteiro
+fn render_relogios() -> bool {
+    let keep = s().cur;
+    let mut ok = true;
+    for b in s().extras.clone() {
+        if ok && unsafe { IsWindowVisible(b).as_bool() } {
+            s().cur = b;
+            ok = unsafe { render_relogio() };
+        }
+    }
+    s().cur = HWND::default();
+    ok = ok && unsafe { render_relogio() };
+    s().cur = keep;
+    ok
 }
 /// redesenha só quando algo visível mudou
 /// a bandeja mudou (um ícone, a dica, um app entrou ou saiu): só os ícones contam. Antes era o update() inteiro (o app
@@ -3827,7 +3903,11 @@ fn render_if_changed() {
         return;
     }
     let st = &s().st;
-    let mut sig = format!("{}|{}|{}|{}|{:?}", s().app_name, clock_text(), ui::dark() as i32, s().titles.join(""), barra_cor_fixa());
+    let hora = clock_text();
+    let mut sig = format!("{}|{}|{}|{:?}", s().app_name, ui::dark() as i32, s().titles.join(""), barra_cor_fixa());
+    if shell::setting("barra_privacidade", "1") != "0" {
+        sig += &format!("|{}", ilha::privacidade());
+    }
     // A linha possui timer leve próprio; atualiza o cache aqui só quando o texto mudou.
     let letra = if shell::setting("barra_letra", "1") != "0" { ilha::letra_texto() } else { String::new() };
     sig += &format!("|{letra}");
@@ -3851,10 +3931,18 @@ fn render_if_changed() {
         }
     }
     sig += &format!("|{}-{}", s().vao_e, s().vao_d);
-    if sig == s().last_sig {
+    let igual = sig == s().last_sig;
+    if igual && hora == s().last_hora {
         return;
     }
     s().last_sig = sig;
+    s().last_hora = hora;
+    // O que não entra em sig (uso da IA, cor do papel de parede...) se atualizava junto com os segundos: a barra inteira
+    // ainda é refeita a cada 10 s
+    let recente = unsafe { GetTickCount64() }.saturating_sub(s().ultima_cheia) < 10_000;
+    if igual && recente && s().open < 0 && s().foto.is_none() && render_relogios() {
+        return;
+    }
     render_all();
 }
 fn sync_timer_letra() {
@@ -4377,6 +4465,8 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LR
         }
         WM_BARSTATUS => {
             pega_status();
+            // o status só avisa quando muda (CPU, rede, Foco...): desenho inteiro, mesmo sem entrar em sig
+            s().last_sig.clear();
             update();
             return LRESULT(0);
         }

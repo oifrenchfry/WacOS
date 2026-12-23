@@ -267,6 +267,37 @@ pub fn begin(s: &mut Surface, w: i32, h: i32, scale: f32) -> Option<ID2D1RenderT
         Some(rt.into())
     }
 }
+/// Repinta só um retângulo (em pixels) de uma superfície já desenhada; o resto do DIB fica como estava. O desenho usa as
+/// mesmas coordenadas da superfície inteira. None = não há o que reaproveitar (desenhe tudo com begin/end)
+pub fn begin_pedaco(s: &mut Surface, rc: &RECT) -> Option<ID2D1RenderTarget> {
+    if foto().is_some() || s.mem.is_invalid() {
+        return None;
+    }
+    let rt = s.rt.clone()?;
+    unsafe {
+        rt.BindDC(s.mem, rc).ok()?;
+        rt.SetDpi(96.0 * s.scale, 96.0 * s.scale);
+        rt.BeginDraw();
+        rt.SetTransform(&mat::trans(-rc.left as f32 / s.scale, -rc.top as f32 / s.scale));
+        rt.Clear(Some(&col(0.0, 0.0, 0.0, 0.0)));
+    }
+    Some(rt.into())
+}
+/// fecha o begin_pedaco e leva só o retângulo para a tela
+pub fn end_pedaco(s: &mut Surface, rc: &RECT) -> bool {
+    let Some(rt) = s.rt.clone() else { return false };
+    unsafe {
+        rt.SetTransform(&mat::ident());
+        if rt.EndDraw(None, None).is_err() {
+            s.rt = None;
+            return false;
+        }
+        let dc = GetDC(s.hwnd);
+        let _ = BitBlt(dc, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, s.mem, rc.left, rc.top, SRCCOPY);
+        ReleaseDC(s.hwnd, dc);
+    }
+    true
+}
 /// layered = UpdateLayeredWindow (alfa por pixel, partes vazias deixam o clique passar); senão BitBlt
 pub fn end(s: &mut Surface, layered: bool, pos: POINT) {
     unsafe {
