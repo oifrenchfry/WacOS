@@ -399,6 +399,9 @@ static KEY_CMDS: &[KeyCmd] = &[
     KeyCmd { id: 1021, label: "Nova Pasta", shortcut: "Ctrl+Shift+N", keys: &[CTRL, SHIFT, k(b'N')] },
     KeyCmd { id: 1022, label: "Obter Informações", shortcut: "Ctrl+I", keys: &[CTRL, k(b'I')] },
     KeyCmd { id: 1023, label: "Mover para o Lixo", shortcut: "Delete", keys: &[0x2E] },
+    KeyCmd { id: 1045, label: "Nova Gravação de Vídeo", shortcut: "Ctrl+Alt+N", keys: &[CTRL, ALT, k(b'N')] },
+    KeyCmd { id: 1046, label: "Nova Gravação de Áudio", shortcut: "Ctrl+Alt+Shift+N", keys: &[CTRL, ALT, SHIFT, k(b'N')] },
+    KeyCmd { id: 1047, label: "Aparar…", shortcut: "Ctrl+T", keys: &[CTRL, k(b'T')] },
     KeyCmd { id: 1030, label: "como Ícones", shortcut: "Ctrl+1", keys: &[CTRL, k(b'1')] },
     KeyCmd { id: 1031, label: "como Lista", shortcut: "Ctrl+2", keys: &[CTRL, k(b'2')] },
     KeyCmd { id: 1032, label: "como Colunas", shortcut: "Ctrl+3", keys: &[CTRL, k(b'3')] },
@@ -2613,6 +2616,12 @@ static VSCODE: &[MenuDef] = &[
     MenuDef { title: "Janela", ids: &[] },
     MenuDef { title: "Ajuda", ids: &[] },
 ];
+static QUICKTIME: &[MenuDef] = &[
+    MenuDef { title: "Arquivo", ids: &[1045, 1046, 0, 1002, 0, 1003] },
+    MenuDef { title: "Editar", ids: &[1047] },
+    MenuDef { title: "Janela", ids: &[] },
+    MenuDef { title: "Ajuda", ids: &[] },
+];
 fn app_menus(app: Option<&App>) -> Option<&'static [MenuDef]> {
     // o programa da janela ativa (o App do Chrome casa pelo AUMID e pode vir sem o .exe)
     static CACHE: Global<(isize, String)> = Global::new((0, String::new()));
@@ -2641,6 +2650,7 @@ fn app_menus(app: Option<&App>) -> Option<&'static [MenuDef]> {
         "discord.exe" | "discordptb.exe" | "discordcanary.exe" => Some(DISCORD),
         "claude.exe" => Some(ELECTRON),
         "spotify.exe" => Some(SPOTIFY),
+        "wacosquicktime.exe" => Some(QUICKTIME),
         "code.exe" | "cursor.exe" | "code - insiders.exe" => Some(VSCODE),
         _ if n.contains("whatsapp") => Some(WHATSAPP),
         _ => None,

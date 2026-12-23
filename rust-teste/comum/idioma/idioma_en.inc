@@ -1,5 +1,21 @@
 // Traduções que entraram no main depois do ponto do porte (4d4a898..88055ba), lidas pelo build.rs junto com src/comum
 // textos que ainda apareciam em português (Ajustes, Finder, Time Machine e voz)
+// QuickTime: aparar e gravar
+{ L"Aparar", L"Trim" },
+{ L"Aparar…", L"Trim…" },
+{ L"Salvando…", L"Saving…" },
+{ L"aparado", L"trimmed" },
+{ L"Nova Gravação de Vídeo", L"New Movie Recording" },
+{ L"Nova Gravação de Áudio", L"New Audio Recording" },
+{ L"Gravação de Vídeo", L"Movie Recording" },
+{ L"Gravação de Áudio", L"Audio Recording" },
+{ L"Nenhuma câmera encontrada.", L"No camera found." },
+{ L"A câmera está em uso por outro app.", L"Another app is using the camera." },
+{ L"Não foi possível abrir a câmera.", L"The camera couldn't be opened." },
+{ L"Abrindo a câmera…", L"Opening the camera…" },
+{ L"O acesso à câmera está desligado nas Configurações do Windows (Privacidade e segurança > Câmera).", L"Camera access is turned off in Windows Settings (Privacy & security > Camera)." },
+{ L"Não foi possível aparar este arquivo.", L"This file couldn't be trimmed." },
+{ L"Não foi possível gravar o áudio. Confira se há um microfone ligado e permitido nas Configurações do Windows.", L"The audio couldn't be recorded. Check that a microphone is connected and allowed in Windows Settings." },
 { L"Confere de novo no GitLab.", L"Check GitLab again." },
 { L"O WacOS confere o GitLab ao entrar e a cada 6 horas e mostra uma notificação quando sai uma versão nova.", L"WacOS checks GitLab at sign-in and every 6 hours, and shows a notification when a new version is out." },
 { L"Os outros apps ficam numa faixa lateral; clique ou arraste uma miniatura para trazer ou agrupar apps.", L"Other apps stay in a strip on the side; click or drag a thumbnail to bring apps forward or group them." },

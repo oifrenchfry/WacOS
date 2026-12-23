@@ -232,7 +232,7 @@ unsafe fn microfone() -> Option<IMFMediaSource> {
 }
 
 /// o leitor do microfone em PCM de 16 bits (taxa e canais que o AAC aceita): (leitor, fonte, taxa, canais)
-unsafe fn leitor_audio() -> Option<(IMFSourceReader, IMFMediaSource, u32, u32)> {
+pub unsafe fn leitor_audio() -> Option<(IMFSourceReader, IMFMediaSource, u32, u32)> {
     let src = microfone()?;
     let rd = MFCreateSourceReaderFromMediaSource(&src, None).ok();
     let Some(rd) = rd else {
