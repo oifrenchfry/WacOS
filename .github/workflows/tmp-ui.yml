@@ -37,11 +37,29 @@ jobs:
       - run: |
           f=$(ls ${{ matrix.n }}-*.png)
           convert "$f" -resize 800x -quality 45 s.jpg
-          base64 -w0 s.jpg | fold -w 4000 | head -40 > b.txt
-          split -l 10 b.txt part.
+          base64 -w0 s.jpg | fold -w 4000 > b.txt
+          echo >> b.txt
+      - run: |
           i=0
-          for p in part.*; do
-            while read -r l || [ -n "$l" ]; do
-              i=$((i+1)); printf '::notice title=%s-%03d::%s\n' "${{ matrix.n }}" "$i" "$l"
-            done < "$p"
+          sed -n '1,10p' b.txt | while read -r l; do
+            [ -n "$l" ] || continue
+            i=$((i+1)); printf '::notice title=%s-%03d::%s\n' "${{ matrix.n }}" "$i" "$l"
+          done
+      - run: |
+          i=10
+          sed -n '11,20p' b.txt | while read -r l; do
+            [ -n "$l" ] || continue
+            i=$((i+1)); printf '::notice title=%s-%03d::%s\n' "${{ matrix.n }}" "$i" "$l"
+          done
+      - run: |
+          i=20
+          sed -n '21,30p' b.txt | while read -r l; do
+            [ -n "$l" ] || continue
+            i=$((i+1)); printf '::notice title=%s-%03d::%s\n' "${{ matrix.n }}" "$i" "$l"
+          done
+      - run: |
+          i=30
+          sed -n '31,40p' b.txt | while read -r l; do
+            [ -n "$l" ] || continue
+            i=$((i+1)); printf '::notice title=%s-%03d::%s\n' "${{ matrix.n }}" "$i" "$l"
           done
