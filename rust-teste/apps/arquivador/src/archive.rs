@@ -944,6 +944,13 @@ pub fn list(path: &Path, password: &str, cancel: &AtomicBool) -> Result<Vec<Entr
     Ok(items)
 }
 
+/// o nome do fluxo em que o Windows marca de onde um arquivo veio ("da Internet")
+fn stream_of_origin(path: &Path) -> PathBuf {
+    let mut p = path.as_os_str().to_owned();
+    p.push(":Zone.Identifier");
+    p.into()
+}
+
 pub fn extract(
     path: &Path,
     destination: &Path,
@@ -969,6 +976,11 @@ pub fn extract(
     let payload = staging.path().join("payload");
     fs::create_dir(&payload)?;
     let mut done = 0;
+    // um .zip baixado passa a marca aos arquivos que saem dele: sem ela o SmartScreen e o Office abririam um programa ou
+    // documento da Internet como se fosse daqui
+    let origin = fs::read(stream_of_origin(path))
+        .ok()
+        .filter(|o| !o.is_empty() && o.len() <= 4096);
     visit(
         path,
         password,
@@ -993,8 +1005,13 @@ pub fn extract(
                 let mut file = OpenOptions::new()
                     .write(true)
                     .create_new(true)
-                    .open(target)?;
+                    .open(&target)?;
                 io::copy(&mut reader, &mut file)?;
+                drop(file);
+                if let Some(origin) = &origin {
+                    // fora do NTFS (pendrive em FAT) não há onde marcar: o arquivo sai assim mesmo
+                    let _ = fs::write(stream_of_origin(&target), origin);
+                }
             }
             done += 1;
             Ok(())
