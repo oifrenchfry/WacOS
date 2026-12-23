@@ -1,0 +1,15 @@
+[package]
+name = "wacos-senhas"
+version = "0.1.0"
+edition = "2021"
+description = "Senhas: o app Senhas do macOS sobre o cofre do Safari (crate cofre)"
+publish = false
+build = "../../recursos/build.rs"
+
+[[bin]]
+name = "WacOSPasswords"
+path = "src/main.rs"
+
+[dependencies]
+comum = { package = "wacos-comum", path = "../../comum" }
+cofre = { package = "wacos-cofre", path = "../../cofre" }

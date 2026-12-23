@@ -1,8 +1,12 @@
 //! Pré-Visualização (src\preview\main.cpp): imagens (WIC) e PDF (Windows.Data.Pdf, páginas desenhadas numa thread),
 //! zoom, girar, miniaturas do PDF, Marcar (caneta, marca-texto, retângulo, oval, seta, texto, assinatura, recortar)
 //! e exportar em PNG/JPEG. Teste: --foto saida.png [arquivo] desenha fora da tela (a janela não aparece);
-//! --marcar abre com a barra de marcação.
+//! --marcar abre com a barra de marcação. Selecionar e buscar no texto: busca.rs (--foto --buscar termo).
 #![windows_subsystem = "windows"]
+
+mod busca;
+mod leitor;
+mod texto;
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -62,6 +66,7 @@ const B_EXPORT: i32 = 6;
 const B_SIDE: i32 = 7;
 const B_COPY: i32 = 8;
 const B_OCR: i32 = 9;
+const B_FIND: i32 = 10;
 const B_COPIA_TUDO: i32 = 100;
 const B_FECHA_TEXTO: i32 = 101;
 /// aviso "Copiado": o timer apaga a marca
@@ -96,6 +101,9 @@ struct Page {
     ph: u32,
     rendered_w: i32,
     pending: bool,
+    /// o texto da página e onde está cada palavra (None: ainda não lido)
+    palavras: Option<Vec<texto::Palavra>>,
+    lendo: bool,
 }
 #[derive(Clone, Default)]
 struct Ann {
@@ -218,6 +226,8 @@ struct App {
     ocr_area: RectF,
     ocr_copiar: RectF,
     ocr_fechar: RectF,
+    texto: busca::Estado,
+    buscar_foto: Option<String>,
 }
 static A: Global<Option<App>> = Global::new(None);
 fn a() -> &'static mut App {
@@ -513,6 +523,7 @@ fn open(path: &str) {
     a.pdf = is_pdf(path);
     a.anns.clear();
     a.dirty = false;
+    busca::novo_documento();
     set_title();
     if a.pdf {
         a.img_px.clear();
@@ -832,6 +843,7 @@ fn reset_image_page() {
     p.w = a.img_w as f32;
     p.h = a.img_h as f32;
     p.bmp = make_bitmap(&rt, a.img_w, a.img_h, &a.img_px);
+    busca::esquecer();
 }
 /// gira os pixels da imagem (marcar sempre trabalha na imagem já girada)
 fn bake_rotation() {
@@ -1233,6 +1245,11 @@ fn paint() {
                 rt.DrawBitmap(&bmp, Some(&dst), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
                 rt.SetTransform(&old);
             }
+            // num PDF as páginas na tela já vão sendo lidas, para o arrasto selecionar na hora
+            if a().pdf && a().foto.is_none() {
+                busca::pedir(idx);
+            }
+            busca::marcar(&rt, &br, idx, r, z);
             for an in a().anns.clone().iter().filter(|x| x.page == idx as i32) {
                 draw_ann(&rt, an, r, z);
             }
@@ -1315,7 +1332,7 @@ fn paint() {
         // botões à direita
         let empty = a().pages.is_empty();
         let pdf = a().pdf;
-        a().btns = [(0xE70F, B_MARK), (0xE78C, B_EXPORT), (0xE7AD, B_ROT), (0xE71F, B_OUT), (0xE8A3, B_IN), (0xE9A6, B_FIT), (0xE749, B_PRINT), (0xE8C8, B_COPY), (0xE8D2, B_OCR)].iter().map(|&(g, id)| Btn { glyph: g, id, r: rf(0.0, 0.0, 0.0, 0.0) }).collect();
+        a().btns = [(0xE70F, B_MARK), (0xE78C, B_EXPORT), (0xE7AD, B_ROT), (0xE71F, B_OUT), (0xE8A3, B_IN), (0xE9A6, B_FIT), (0xE749, B_PRINT), (0xE8C8, B_COPY), (0xE8D2, B_OCR), (0xE721, B_FIND)].iter().map(|&(g, id)| Btn { glyph: g, id, r: rf(0.0, 0.0, 0.0, 0.0) }).collect();
         let rd = recuo_dir();
         let mut bx = wd - 14.0 - rd;
         let markup = a().markup;
@@ -1323,7 +1340,7 @@ fn paint() {
         if a().unified {
             // macOS 27: da direita para a esquerda imprimir, exportar, girar, marcar (redondos) e a cápsula −/ajustar/+
             bx = wd - 8.0 - rd;
-            for k in [6usize, 1, 2, 0] {
+            for k in [9usize, 6, 1, 2, 0] {
                 let r = rf(bx - 36.0, 8.0, bx, 44.0);
                 a().btns[k].r = r;
                 glass(&rt, &br, dark, r);
@@ -1429,6 +1446,7 @@ fn paint() {
             paint_ocr(&rt, &br, dark, wd, vh);
         }
         paint_markup_bar(&rt, &br, dark, wd);
+        busca::pintar_barra(&rt, &br, dark, wd);
         if let Err(e) = rt.EndDraw(None, None) {
             if e.code() == D2DERR_RECREATE_TARGET {
                 drop_res();
@@ -1440,27 +1458,7 @@ fn paint() {
 
 /// texto reconhecido na imagem (Windows.Media.Ocr: o mesmo motor do Snipping Tool)
 fn ocr_texto(px: &[u8], w: u32, h: u32) -> Option<Vec<String>> {
-    use comum::windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
-    use comum::windows::Media::Ocr::OcrEngine;
-    use comum::windows::Storage::Streams::DataWriter;
-    let n = w as usize * h as usize;
-    if n == 0 || px.len() < n * 4 {
-        return None;
-    }
-    // o motor le melhor com fundo opaco: desfaz o pre-multiplicado e poe branco atras
-    let mut op = vec![255u8; n * 4];
-    for i in 0..n {
-        let al = px[i * 4 + 3] as u32;
-        for k in 0..3 {
-            op[i * 4 + k] = (((px[i * 4 + k] as u32 * 255 + 255 * (255 - al)) + 127) / 255).min(255) as u8;
-        }
-    }
-    let es = DataWriter::new().ok()?;
-    es.WriteBytes(&op).ok()?;
-    let buf = es.DetachBuffer().ok()?;
-    let sb = SoftwareBitmap::CreateCopyFromBuffer(&buf, BitmapPixelFormat::Bgra8, w as i32, h as i32).ok()?;
-    let eng = OcrEngine::TryCreateFromUserProfileLanguages().ok()?;
-    let res = eng.RecognizeAsync(&sb).ok()?.get().ok()?;
+    let res = leitor::reconhecer(px, w, h)?;
     let linhas = res.Lines().ok()?;
     let mut v = Vec::new();
     for i in 0..linhas.Size().unwrap_or(0) {
@@ -1679,6 +1677,7 @@ fn action(id: i32) {
         B_EXPORT => export(),
         B_COPY => copiar_pagina(),
         B_OCR => detectar_texto(),
+        B_FIND => busca::alternar(),
         _ => {}
     }
 }
@@ -1797,7 +1796,8 @@ fn foto_check() {
     paint();
     let a_ = a();
     let pronto = !a_.error.is_empty() || (!a_.pages.is_empty() && a_.pages.iter().all(|p| !p.pending) && (!a_.pdf || a_.pages.first().map(|p| p.bmp.is_some()).unwrap_or(false))) || (!a_.pdf && a_.path.is_empty());
-    if !pronto && a_.foto_ticks < 27 {
+    let lendo = a_.buscar_foto.is_some() || a_.pages.iter().any(|p| p.lendo);
+    if (!pronto || lendo) && a_.foto_ticks < 27 {
         return;
     }
     paint();
@@ -1871,6 +1871,14 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_SETTINGCHANGE => invalidate(),
             WM_TIMER if w_.0 == 7 => foto_check(),
+            WM_TIMER if w_.0 == 11 => {
+                if !a().pages.is_empty() {
+                    let _ = KillTimer(h, 11);
+                    if let Some(t) = a().buscar_foto.take() {
+                        busca::abrir_com(&t);
+                    }
+                }
+            }
             WM_TIMER if w_.0 == T_GIF => gif_tick(),
             WM_TIMER if w_.0 == T_COPIADO => {
                 let _ = KillTimer(h, T_COPIADO);
@@ -1889,6 +1897,8 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     invalidate();
                 }
             }
+            leitor::WM_PV_PALAVRAS => busca::chegou(*Box::from_raw(l.0 as *mut leitor::Lido)),
+            WM_CHAR => busca::letra(w_.0 as u16),
             WM_PV_PAGE => {
                 let r = Box::from_raw(l.0 as *mut PageResult);
                 if r.gen == a().gen && (r.page as usize) < a().pages.len() {
@@ -1958,6 +1968,10 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     action(id);
                     return LRESULT(0);
                 }
+                let shift = app2d::key_down(VK_SHIFT.0);
+                if busca::clique(x, y, shift) {
+                    return LRESULT(0);
+                }
                 if x < side_w() && y > TOOLH {
                     if let Some(i) = a().thumb_hits.iter().find(|t| y >= t.1.top && y < t.1.bottom).map(|t| t.0) {
                         go_page(i);
@@ -2023,6 +2037,10 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     SetCapture(h);
                     return LRESULT(0);
                 }
+                if busca::apertou(x, y, shift) {
+                    SetCapture(h);
+                    return LRESULT(0);
+                }
                 if y > a().tb {
                     a().drag = true;
                     a().drag_at = POINT { x: get_x_lparam(l), y: get_y_lparam(l) };
@@ -2050,6 +2068,11 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     invalidate();
                     return LRESULT(0);
                 }
+                if a().texto.selecionando {
+                    busca::arrastou(x, y);
+                    return LRESULT(0);
+                }
+                busca::passou(x, y);
                 if a().drag {
                     a().sx = a().drag_sx - (get_x_lparam(l) - a().drag_at.x) as f32 / s;
                     a().sy = a().drag_sy - (get_y_lparam(l) - a().drag_at.y) as f32 / s;
@@ -2088,6 +2111,10 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     invalidate();
                     return LRESULT(0);
                 }
+                if a().texto.selecionando {
+                    busca::soltou();
+                    let _ = ReleaseCapture();
+                }
                 if a().drag {
                     a().drag = false;
                     let _ = ReleaseCapture();
@@ -2103,6 +2130,8 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     a().sign.clear();
                     a().sign_capture = false;
                     invalidate();
+                } else {
+                    busca::menu(get_x_lparam(l), get_y_lparam(l));
                 }
             }
             WM_PV_TEXTO => {
@@ -2113,6 +2142,9 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_LBUTTONDBLCLK => {
                 // duplo clique na página: alterna entre ajustar e tamanho real
                 if get_y_lparam(l) as f32 / sc() <= a().tb || a().markup {
+                    return LRESULT(0);
+                }
+                if busca::duplo(get_x_lparam(l) as f32 / sc(), get_y_lparam(l) as f32 / sc()) {
                     return LRESULT(0);
                 }
                 if a().fit {
@@ -2126,7 +2158,9 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     let mut p = POINT::default();
                     let _ = GetCursorPos(&mut p);
                     let _ = ScreenToClient(h, &mut p);
-                    let c = if p.y as f32 / sc() > a().tb && !a().pages.is_empty() {
+                    let c = if let Some(c) = busca::ponteiro(p.x as f32 / sc(), p.y as f32 / sc()) {
+                        c
+                    } else if p.y as f32 / sc() > a().tb && !a().pages.is_empty() {
                         if a().markup {
                             if a().tool == T_TEXT {
                                 IDC_IBEAM
@@ -2149,6 +2183,9 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 if a().ocr && k == VK_ESCAPE.0 {
                     a().ocr = false;
                     invalidate();
+                    return LRESULT(0);
+                }
+                if busca::tecla(k) {
                     return LRESULT(0);
                 }
                 let (_, vh) = view_size();
@@ -2305,6 +2342,7 @@ fn main() {
         let sp = D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, ..Default::default() };
         d2d().CreateStrokeStyle(&sp, None).ok()
     };
+    comum::ctxmenu::init();
     *A.get() = Some(App {
         hwnd: HWND::default(),
         rt: None,
@@ -2374,6 +2412,8 @@ fn main() {
         ocr_area: rf(0.0, 0.0, 0.0, 0.0),
         ocr_copiar: rf(0.0, 0.0, 0.0, 0.0),
         ocr_fechar: rf(0.0, 0.0, 0.0, 0.0),
+        texto: Default::default(),
+        buscar_foto: None,
     });
     unsafe {
         let hi: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
@@ -2430,7 +2470,7 @@ fn main() {
         let mut arq = None;
         let mut i = 0;
         while i < args.len() {
-            if matches!(args[i].as_str(), "--foto" | "--lista") {
+            if matches!(args[i].as_str(), "--foto" | "--lista" | "--buscar") {
                 i += 2;
                 continue;
             }
@@ -2448,6 +2488,11 @@ fn main() {
             None => {}
         }
         if foto.is_some() {
+            if let Some(t) = arg_valor("--buscar") {
+                // as páginas do PDF chegam pela fila de mensagens: a busca abre quando elas existirem
+                a().buscar_foto = Some(t);
+                SetTimer(h, 11, 600, None);
+            }
             if tem_arg("--marcar") {
                 set_markup(true);
                 // um exemplo de cada traço, para a foto

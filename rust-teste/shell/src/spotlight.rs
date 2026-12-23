@@ -964,12 +964,23 @@ const OWN: &[(&str, &str, &str)] = &[
     (nomes::EXE_SAFARI, "Safari", "safari browser navegador internet web chrome edge sites pesquisar"),
     (nomes::EXE_APPSTORE, "App Store", "app store loja microsoft store apps instalar baixar atualizar install download update winget"),
     (nomes::EXE_MAPS, "Mapas", "maps apple maps mapa rotas direcoes endereco gps satelite navegacao trajeto"),
+    (nomes::EXE_MAIL, "Mail", "mail email e-mail correio icloud mensagens caixa de entrada"),
+    (nomes::EXE_PASSWORDS, "Senhas", "passwords senhas chaves login chaveiro keychain"),
+    (nomes::EXE_PAGES, "Pages", "pages documento texto icloud iwork"),
+    (nomes::EXE_NUMBERS, "Numbers", "numbers planilha spreadsheet tabela icloud iwork"),
+    (nomes::EXE_KEYNOTE, "Keynote", "keynote apresentacao slides presentation icloud iwork"),
     (nomes::EXE_CONTACTS, "Contatos", "contacts agenda telefones pessoas vcard"),
     (nomes::EXE_PHOTOS, "Fotos", "photos imagens galeria fotografias"),
     (nomes::EXE_PHOTOBOOTH, "Photo Booth", "photo booth camera webcam selfie foto tirar video gravar"),
     (nomes::EXE_QUICKTIME, "QuickTime Player", "quicktime video filme player assistir mp4 mov"),
     (nomes::EXE_MUSIC, "Música", "music musicas player mp3 album artista tocar"),
     (nomes::EXE_TIMEMACHINE, "Time Machine", "backup historico de arquivos copia de seguranca restaurar"),
+    (nomes::EXE_STICKIES, "Notas Adesivas", "stickies notas adesivas post it lembrete amarelo"),
+    (nomes::EXE_DICTIONARY, "Dicionário", "dictionary dicionario definicao significado palavra wikipedia"),
+    (nomes::EXE_FONTBOOK, "Catálogo de Fontes", "font book fontes letras tipografia instalar fonte"),
+    (nomes::EXE_CHESS, "Xadrez", "chess xadrez jogo tabuleiro"),
+    (nomes::EXE_VOICEMEMOS, "Gravador", "voice memos gravador gravar audio voz microfone"),
+    (nomes::EXE_STOCKS, "Bolsa", "stocks bolsa acoes cotacoes mercado investimentos"),
 ];
 static APPS_AT: AtomicU64 = AtomicU64::new(0);
 fn load_apps() {

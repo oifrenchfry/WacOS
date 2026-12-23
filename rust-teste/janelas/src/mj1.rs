@@ -2214,6 +2214,10 @@ pub fn fullscreen(h: HWND) -> bool {
     if iconic(h) {
         return false;
     }
+    // em tela cheia pelo Shell (espaco_cheio.rs): vale também para as metades do Split View
+    if !unsafe { GetPropW(h, w!("WacOSTelaCheia")) }.0.is_null() {
+        return true;
+    }
     let cr = client_rect(h);
     let a = client_origin(h);
     unsafe {

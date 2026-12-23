@@ -176,8 +176,8 @@ fn janela_de_app(h: HWND) -> Option<Jan> {
         }
         // o jogo não entra no Organizador: sem borda ele não é mais minimizado ao trocar de app, e estacionado fora da tela
         // não voltava
-        if crate::jogo::e_do_jogo(h) {
-            return None;
+        if crate::jogo::e_do_jogo(h) || crate::espaco_cheio::contem(h) {
+            return None; // a em tela cheia também não: ela tem o Espaço dela
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
         let app_win = ex.contains(WS_EX_APPWINDOW);
@@ -1379,6 +1379,9 @@ fn tela_cheia_na_frente() -> bool {
         let fg = GetForegroundWindow();
         if fg.0.is_null() || mesa::is_desk_window(fg) || apps::is_shell_window(fg) {
             return false;
+        }
+        if crate::espaco_cheio::contem(fg) {
+            return true;
         }
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         if !GetMonitorInfoW(MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {

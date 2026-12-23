@@ -34,6 +34,7 @@ mod fileops;
 mod everything;
 mod graficos;
 mod info;
+mod inteligentes; // Pastas Inteligentes salvas
 mod lateral;
 mod listing;
 mod media;
@@ -45,6 +46,7 @@ mod pastacor;
 mod personalizar; // Personalizar Pasta… em painel, como no macOS 26/27
 mod power;
 mod quicklook;
+mod rede; // Conectar ao Servidor, a visão Rede e os compartilhamentos
 mod rodape;
 mod search;
 mod shellmenu;
@@ -1038,6 +1040,10 @@ fn handle_key(mut vk: u16, lparam: isize) -> bool {
     }
     if ctrl && shift && vk == b'G' as u16 {
         painel::go_open(true);
+        return true;
+    }
+    if ctrl && !shift && vk == b'K' as u16 && !s().pick.on {
+        painel::servidor_open();
         return true;
     }
     if is_toggle_hidden_key(v, lparam, ctrl, shift) {
@@ -2289,7 +2295,11 @@ unsafe fn on_lbutton_up(h: HWND, w: WPARAM, l: LPARAM) {
                 1 => {
                     let _ = ShowWindow(h, SW_MINIMIZE);
                 }
-                _ => toggle_max(h),
+                _ => {
+                    if !ampliacao::verde_tela_cheia(h) {
+                        toggle_max(h);
+                    }
+                }
             }
         }
         return;
@@ -2352,7 +2362,9 @@ unsafe fn on_lbutton_up(h: HWND, w: WPARAM, l: LPARAM) {
         if (row as usize) < s().side.len() && hit_side_row(p) == row {
             acoes::focus_search(false);
             let e = s().side[row as usize].clone();
-            if e.tag >= 0 {
+            if e.salva > 0 {
+                inteligentes::abrir(e.salva - 1);
+            } else if e.tag >= 0 {
                 vistas::navigate_tag(e.tag);
             } else if !e.path.is_empty() {
                 navigate(&e.path, true, "", false);

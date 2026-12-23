@@ -64,6 +64,8 @@ pub struct SideEntry {
     pub tag: i32,
     /// favorito: posição em favs (editável)
     pub fav: i32,
+    /// pasta inteligente salva: a posição dela + 1 (0 = não é)
+    pub salva: usize,
     /// PR #343: serviço de nuvem (0 nenhum, 1 OneDrive, 2 iCloud Drive, 3 Google Drive): o ícone da marca
     pub cloud: u8,
 }
@@ -120,6 +122,8 @@ pub mod list_lay {
 pub const VIEW_COMPUTER: i32 = tags::COUNT as i32;
 pub const VIEW_TRASH: i32 = tags::COUNT as i32 + 1;
 pub const VIEW_SMART: i32 = tags::COUNT as i32 + 2;
+/// "Rede" da barra lateral: os computadores (depois das 6 pastas inteligentes do Leopard)
+pub const VIEW_NETWORK: i32 = VIEW_SMART + 6;
 pub const SMART_NAMES: [&str; 6] = ["Hoje", "Ontem", "Semana Passada", "Todas as Imagens", "Todos os Filmes", "Todos os Documentos"];
 pub const SCOPE_H: f32 = 30.0;
 pub const TAB_H: f32 = 30.0;
@@ -141,7 +145,9 @@ pub fn virtual_name(v: i32) -> String {
     if (VIEW_SMART..VIEW_SMART + 6).contains(&v) {
         return tr(SMART_NAMES[(v - VIEW_SMART) as usize]);
     }
-    if v == VIEW_COMPUTER {
+    if v == VIEW_NETWORK {
+        tr("Rede")
+    } else if v == VIEW_COMPUTER {
         tr("Este Computador")
     } else if v == VIEW_TRASH {
         tr("Lixeira")
@@ -222,6 +228,9 @@ pub fn display_name(path: &str) -> String {
 }
 pub fn current_title() -> String {
     if s().searching {
+        if let Some(n) = crate::inteligentes::nome_aberta() {
+            return n;
+        }
         return format!("{}{}\u{201D}", tr("Buscando \u{201C}"), s().search.string());
     }
     if s().tag_view >= 0 {

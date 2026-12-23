@@ -409,6 +409,7 @@ static KEY_CMDS: &[KeyCmd] = &[
     KeyCmd { id: 1041, label: "Avançar", shortcut: "Alt+→", keys: &[ALT, 0x27] },
     KeyCmd { id: 1042, label: "Pasta Superior", shortcut: "Ctrl+↑", keys: &[CTRL, 0x26] },
     KeyCmd { id: 1043, label: "Ir para a Pasta…", shortcut: "Ctrl+Shift+G", keys: &[CTRL, SHIFT, k(b'G')] },
+    KeyCmd { id: 1044, label: "Conectar ao Servidor…", shortcut: "Ctrl+K", keys: &[CTRL, k(b'K')] },
     KeyCmd { id: 1050, label: "Ajuda", shortcut: "F1", keys: &[0x70] },
     KeyCmd { id: 1051, label: "Ajustes…", shortcut: "Ctrl+,", keys: &[CTRL, 0xBC] },
     // menus próprios dos apps sem menu Win32 (app_menus): os atalhos do Windows de cada um
@@ -2695,11 +2696,12 @@ fn generic_menu(title: &str, app: Option<&App>) -> Vec<Item> {
         return vec![kc(1030), kc(1031), kc(1032), kc(1033), sep(), hid, kc(1034)];
     }
     if title == tr("Ir") {
-        return vec![kc(1040), kc(1041), kc(1042), sep(), kc(1043), sep(), it(&tr("Recentes"), 1100), it(&tr("Documentos"), 1101), it(&tr("Mesa"), 1102), it(&tr("Downloads"), 1103), it(&tr("Início"), 1104), it(&tr("Este Computador"), 1105), it(&tr("Aplicativos"), 1106)];
+        return vec![kc(1040), kc(1041), kc(1042), sep(), kc(1043), kc(1044), sep(), it(&tr("Recentes"), 1100), it(&tr("Documentos"), 1101), it(&tr("Mesa"), 1102), it(&tr("Downloads"), 1103), it(&tr("Início"), 1104), it(&tr("Este Computador"), 1105), it(&tr("Aplicativos"), 1106)];
     }
     if title == tr("Janela") {
         let mut v = pre;
-        v.extend([it(&tr("Minimizar"), 1200), it(&tr("Zoom"), 1201), sep(), it(&tr("Trazer Tudo para a Frente"), 1202)]);
+        let cheia = tr(if crate::espaco_cheio::contem(crate::espaco_cheio::frente(s().fg)) { "Sair da Tela Cheia" } else { "Entrar em Tela Cheia" });
+        v.extend([it(&tr("Minimizar"), 1200), it(&tr("Zoom"), 1201), it(&cheia, 1203), sep(), it(&tr("Trazer Tudo para a Frente"), 1202)]);
         if let Some(a) = app {
             if !a.wins.is_empty() {
                 v.push(sep());
@@ -2851,7 +2853,9 @@ fn run(id: i32, app: Option<&mut App>) {
             // como no Mac: alerta com o ícone do computador, Cancelar | Reiniciar/Desligar
             105 => alertas::confirm(&tr("Tem certeza de que deseja reiniciar o computador agora?"), "", &tr("Reiniciar"), Box::new(|| shutdown(EWX_REBOOT)), icone_pc()),
             106 => alertas::confirm(&tr("Tem certeza de que deseja desligar o computador agora?"), "", &tr("Desligar"), Box::new(|| shutdown(EWX_POWEROFF)), icone_pc()),
-            107 => bloqueio::lock(),
+            107 => {
+                bloqueio::lock();
+            }
             108 => alertas::confirm(&tr("Tem certeza de que deseja encerrar todos os aplicativos e sair agora?"), "", &tr("Encerrar Sessão"), Box::new(|| {
                 let _ = ExitWindowsEx(EWX_LOGOFF, SHUTDOWN_REASON(0));
             }), icone_pc()),
@@ -2929,6 +2933,7 @@ fn run(id: i32, app: Option<&mut App>) {
                     let _ = ShowWindow(fg, if IsZoomed(fg).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
                 }
             }
+            1203 => crate::espaco_cheio::pedir(crate::espaco_cheio::frente(fg), crate::espaco_cheio::Acao::Alternar),
             1202 => {
                 if let Some(a) = app {
                     apps::activate(a);
@@ -4406,7 +4411,7 @@ fn tique_ocultar() {
             }
             return;
         }
-        let perto = p.y <= mi.rcMonitor.top + height_on(hm) + 12 || s().open >= 0 || ctxmenu::is_open();
+        let perto = p.y <= mi.rcMonitor.top + height_on(hm) + 12 || s().open >= 0 || ctxmenu::is_open() || crate::espaco_cheio::sobre_a_tira(p);
         if perto {
             *fora = 0;
             return;

@@ -11,6 +11,7 @@ mod dados;
 mod extensoes;
 mod extras;
 mod padrao;
+mod paginas_escuras;
 mod pdf;
 mod rapido;
 mod senhas;
@@ -818,6 +819,8 @@ pub mod cmd {
     pub const TELA_CHEIA: u16 = 311;
     pub const DOWNLOADS: u16 = 312;
     pub const LAYOUT_COMPACTO: u16 = 313;
+    pub const ABAS_VERTICAIS: u16 = 851;
+    pub const ESCURO_SITE: u16 = 852;
     pub const CODIGO: u16 = 314;
     pub const RECARREGAR_LIMPO: u16 = 315;
     pub const TRADUZIR: u16 = 316;
@@ -1386,6 +1389,16 @@ pub fn comando(c: u16) {
             posicionar();
             invalidar();
         }
+        ABAS_VERTICAIS => {
+            a().ajustes.layout = if a().ajustes.layout == "vertical" { "separado".into() } else { "vertical".into() };
+            dados::salvar_ajustes(&a().ajustes);
+            posicionar();
+            invalidar();
+        }
+        ESCURO_SITE => {
+            paginas_escuras::alternar_site();
+            reconstruir_menu();
+        }
         LAYOUT_COMPACTO => {
             a().ajustes.layout = if a().ajustes.layout == "compacto" { "separado".into() } else { "compacto".into() };
             dados::salvar_ajustes(&a().ajustes);
@@ -1907,6 +1920,7 @@ fn conferir_tema() {
         }
         sem_borda_dwm();
         web::esquema_de_cor(agora.2);
+        paginas_escuras::aplicar_todas();
         a().bitmaps.clear();
     }
     aplicar_cantos();
@@ -1957,8 +1971,9 @@ pub fn alternar_mudo(i: usize) {
 /// arrastar a aba muda a ordem (sem trocar fixada com comum)
 fn arrastar_aba_para(x: f32, y: f32) {
     let Some(i) = a().arrastando else { return };
+    let folga = if a().ajustes.layout == "vertical" { 0.0 } else { 30.0 };
     let alvo = a().hits.iter().find_map(|(r, ac)| match ac {
-        Acao::Aba(j) if x >= r.left && x < r.right && (y >= r.top - 30.0 && y < r.bottom + 30.0) => Some(*j),
+        Acao::Aba(j) if x >= r.left && x < r.right && (y >= r.top - folga && y < r.bottom + folga) => Some(*j),
         _ => None,
     });
     let Some(j) = alvo else { return };
@@ -2325,6 +2340,9 @@ pub fn reconstruir_menu() {
         });
         sub(bar, &t("View"), |m| {
             item(m, LAYOUT_COMPACTO, &if a().ajustes.layout == "compacto" { t("Use Separate Tab Layout") } else { t("Use Compact Tab Layout") }, "");
+            item(m, ABAS_VERTICAIS, &if a().ajustes.layout == "vertical" { t("Hide Vertical Tabs") } else { t("Show Vertical Tabs") }, "");
+            let pode = escuro() && !paginas_escuras::site(&a().cur().url).is_empty() && !a().cur().inicio;
+            append_menu(m, MF_STRING | if paginas_escuras::marcado() { MF_CHECKED } else { MF_UNCHECKED } | if pode { MF_ENABLED } else { MF_GRAYED }, ESCURO_SITE as usize, &t("Dark Mode for This Site"));
             item(m, SEMPRE_ABAS, &if a().ajustes.sempre_barra_abas { t("Hide Tab Bar") } else { t("Always Show Tab Bar") }, "");
             item(m, BARRA_FAVORITOS, &if a().ajustes.barra_favoritos { t("Hide Favorites Bar") } else { t("Show Favorites Bar") }, "Ctrl+Shift+B");
             append_menu(m, MF_STRING | if a().ajustes.botao_ajustes { MF_CHECKED } else { MF_UNCHECKED }, BOTAO_AJUSTES as usize, &t("Show Settings Button in Toolbar"));
@@ -2520,6 +2538,7 @@ fn ao_evento(e: web::Ev) {
                 }
                 t.leitor = false;
             }
+            paginas_escuras::aplicar(id);
             invalidar();
         }
         Ev::Fonte(id, u) => {
@@ -2528,6 +2547,10 @@ fn ao_evento(e: web::Ev) {
                     t.url = u;
                     t.inicio = false;
                 }
+            }
+            paginas_escuras::aplicar(id);
+            if a().abas.get(a().atual).is_some_and(|t| t.id == id) {
+                reconstruir_menu(); // a marca do "Modo Escuro neste Site"
             }
             invalidar();
         }

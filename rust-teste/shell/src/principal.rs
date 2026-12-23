@@ -57,6 +57,7 @@ const WM_APP_ESTANTE: u32 = WM_APP + 49; // a Estante da borda (prateleira.rs), 
 const WM_APP_CICLA: u32 = WM_APP + 47; // GitLab #12: Alt+` (wParam 1 = para trás)
 const WM_APP_PROPRIO: u32 = WM_APP + 48; // atalho próprio de Ajustes > Teclado (wParam: o índice)
 /// do processo vigia do teclado (--teclado-vigia) para a janela ShellVigiaTeclado: uma tecla vista pelo Raw Input
+const WM_APP_TELA_CHEIA: u32 = WM_APP + 46; // Ctrl+Cmd+F: a janela da frente em tela cheia, ou fora dela
 const WM_APP_TECLA_CRUA: u32 = WM_APP + 101;
 /// alternar_janelas_app (padrão ligado), lido com os ajustes
 static ALT_CRASE: AtomicBool = AtomicBool::new(true);
@@ -798,6 +799,16 @@ unsafe extern "system" fn key_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         // com o Win+F (Hub de Comentários) e nada acontecia. O mesmo aviso que o botão de tela cheia manda.
         if st.mac_key_vk != vk {
             let _ = PostMessageW(GetForegroundWindow(), WM_KEYDOWN, WPARAM('F' as usize), LPARAM(1));
+        }
+        st.mac_key_vk = vk;
+        st.win_combo = true;
+        st.win_eaten = true;
+        return LRESULT(1);
+    }
+    if MAC_KEYS.load(Ordering::Relaxed) && st.win_down && down && ctrl && vk == 'F' as u32 && !shift && !alt {
+        // Ctrl+Cmd+F do Mac (Ctrl+Win+F): tela cheia
+        if st.mac_key_vk != vk {
+            post(WM_APP_TELA_CHEIA, 0, 0);
         }
         st.mac_key_vk = vk;
         st.win_combo = true;
@@ -1824,6 +1835,7 @@ fn restore() {
         return;
     }
     para_vigia_teclado();
+    crate::espaco_cheio::stop(); // as janelas em tela cheia voltam com a moldura
     tray::stop();
     menus::stop();
     dialogs::stop();
@@ -1836,8 +1848,11 @@ fn restore() {
     crate::executar::stop();
     crate::paineis::stop();
     progresso::stop();
-    bloqueio::stop();
-    crate::bloqueio_midia::stop();
+    // numa queda o trinco da ponte de mídia pode estar preso (ou a queda foi na thread dela): esperar por ela aqui
+    // travava o tratador de queda, e a barra do Windows não voltava
+    if !CRASHED.load(Ordering::Relaxed) {
+        crate::bloqueio_midia::stop();
+    }
     mesa::stop(!CRASHED.load(Ordering::Relaxed) && !SESSION_ENDING.load(Ordering::Relaxed)); // sem Explorador: ele volta
     revelar::stop();
     ponteiro::stop();
@@ -1899,7 +1914,6 @@ pub fn quit(why: &str) {
     }
     pastas::stop();
     limites::stop();
-    bloqueio::fallback(); // saiu com a tela travada: o Windows bloqueia
     restore();
     unsafe { PostQuitMessage(0) };
 }
@@ -1911,7 +1925,6 @@ unsafe extern "system" fn on_crash(ep: *const EXCEPTION_POINTERS) -> i32 {
     let mut name = [0u16; 260];
     GetModuleFileNameW(m, &mut name);
     log!("ERRO 0x{:08X} em {}+0x{:X}", rec.ExceptionCode.0, from_w(&name), at as usize - m.0 as usize);
-    bloqueio::fallback();
     CRASHED.store(true, Ordering::Relaxed);
     restore(); // nunca deixar o usuário sem barra de tarefas
     EXCEPTION_CONTINUE_SEARCH
@@ -2027,6 +2040,10 @@ pub(crate) fn is_fullscreen(mut fg: HWND) -> bool {
         if DwmGetWindowAttribute(fg, DWMWA_CLOAKED, &mut cloak as *mut _ as *mut _, 4).is_ok() && cloak != 0 {
             return false;
         }
+        // Espaço de tela cheia (as duas metades do Split View também contam)
+        if crate::espaco_cheio::contem(fg) {
+            return true;
+        }
         // ampliada pela nossa barra só enquanto tem barra de título: o mpv ampliado pelo botão verde e depois posto em
         // tela cheia (tira a barra de título, a marca fica) deixava a barra de menus por cima do vídeo (Discord)
         let com_titulo = (GetWindowLongW(fg, GWL_STYLE) as u32 & WS_CAPTION.0) == WS_CAPTION.0;
@@ -2137,7 +2154,7 @@ pub fn janela_cheia(mon: HMONITOR) -> Option<HWND> {
 pub(crate) fn check_fullscreen() {
     static VISTO: AtomicIsize = AtomicIsize::new(0);
     unsafe {
-        let fg = GetForegroundWindow();
+        let fg = crate::espaco_cheio::frente(GetForegroundWindow());
         let locked = bloqueio::active();
         let mut lista = telas_cheias_lembradas();
         if locked {
@@ -2837,6 +2854,10 @@ unsafe extern "system" fn msg_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LR
         crate::verde::show(HWND(w_.0 as *mut _), POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: ((l.0 >> 16) & 0xFFFF) as i16 as i32 });
         return LRESULT(0);
     }
+    if m == reg_msg("ShellTelaCheia") {
+        // clique no botão verde (WacOSWindow.dll ou app nosso): 1 = o Shell fica com ele; 0 = ampliar como antes
+        return LRESULT(crate::espaco_cheio::pedido_do_verde(HWND(w_.0 as *mut _)) as isize);
+    }
     if m == reg_msg("ShellJanelaFechar") {
         // WacOSWindow.dll: a janela vai sumir agora
         return LRESULT(crate::ampliar::fechar(HWND(w_.0 as *mut _), l.0) as isize);
@@ -3162,9 +3183,17 @@ unsafe extern "system" fn msg_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LR
             }
             return LRESULT(0);
         }
+        WM_APP_TELA_CHEIA => {
+            let fg = GetForegroundWindow();
+            if !fg.0.is_null() {
+                crate::espaco_cheio::pedir(GetAncestor(crate::espaco_cheio::frente(fg), GA_ROOT), crate::espaco_cheio::Acao::Alternar);
+            }
+            return LRESULT(0);
+        }
         WM_APP_SNAP => {
             let fg = GetForegroundWindow();
-            if fg.0.is_null() {
+            // em tela cheia a janela não se encaixa, amplia nem minimiza pelos atalhos
+            if fg.0.is_null() || crate::espaco_cheio::contem(fg) {
                 return LRESULT(0);
             }
             if w_.0 == VK_LEFT.0 as usize || w_.0 == VK_RIGHT.0 as usize {
@@ -3416,7 +3445,7 @@ pub fn rodar(args: &[String]) -> i32 {
                 }
             }
         }
-        if bloqueio::watchdog(args) || mesa::watchdog(args) || mesa::vigia_partida(args) || vigia_teclado(args) {
+        if mesa::watchdog(args) || mesa::vigia_partida(args) || vigia_teclado(args) {
             return 0;
         }
         if relancar_como_admin(args) {
@@ -3449,6 +3478,7 @@ pub fn rodar(args: &[String]) -> i32 {
         anim::REDUCE_MOTION.store(shell::setting("reduzir_movimento", "0") == "1" || liquid::system1_ajuste(), Ordering::Relaxed); // System 1: sem animação
         anim::WORKSPACE_ANIMS.store(shell::setting("animar_espacos", "1").trim() != "0", Ordering::Relaxed);
         migrar::registro();
+        bloqueio::startup_check();
         if shell::setting("finder_volta", "") == "1" {
             // voltando depois de "Desligar o WacOS": as pastas e o Win+E voltam ao Finder (issue #1)
             shell::set_setting("finder_volta", "");
@@ -3566,6 +3596,7 @@ pub fn rodar(args: &[String]) -> i32 {
         boot::progress(0.7);
         tray::start(Box::new(menubar::bandeja_mudou));
         mesa::start(hi, g_msg);
+        crate::espaco_cheio::start(hi);
         mesa::vigia_partida_pronta();
         menus::start();
         if !so_dock {

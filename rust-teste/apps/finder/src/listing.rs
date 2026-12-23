@@ -328,6 +328,9 @@ pub fn read_entries_sync(folder: &str, show_hidden: bool, recent_folder: &str, f
     if !folder.is_empty() && same_path(folder, recent_folder) {
         return ler_recentes_with(favs, recent_folder, emblems);
     }
+    if let Some(servidor) = crate::rede::servidor_de(folder) {
+        return crate::rede::listar_servidor(HWND::default(), servidor, false).unwrap_or_default();
+    }
     let mut out = Vec::new();
     let localize = !is_network_path(folder);
     unsafe {
@@ -494,7 +497,38 @@ fn run_job(job: ListJob) {
             return;
         }
     }
+    // \\servidor: os compartilhamentos dele (não é uma pasta que se possa enumerar)
+    if let Some(servidor) = crate::rede::servidor_de(&job.folder) {
+        let r = crate::rede::listar_servidor(HWND(job.hwnd as *mut c_void), servidor, !job.silent && !job.is_reload);
+        if !is_cur() {
+            return;
+        }
+        let res = match r {
+            Ok(entries) => ListResult::Batch {
+                gen: job.gen,
+                folder: job.folder,
+                entries,
+                first: true,
+                done: true,
+                replace: true,
+                is_reload: job.is_reload,
+                silent: job.silent,
+                elapsed_ms: t0.elapsed().as_millis() as i32,
+                already_sorted: false,
+                free_bytes: None,
+            },
+            Err(_) => ListResult::Error { gen: job.gen, folder: job.folder, is_reload: job.is_reload, silent: job.silent },
+        };
+        post(job.hwnd, job.gen, res);
+        return;
+    }
     let mut a_ = attrs_raw(&job.folder);
+    // compartilhamento que pede usuário e senha: a janela do Windows, e tenta de novo
+    if a_.is_none() && is_unc(&job.folder) && !job.silent && !job.is_reload && crate::rede::precisa_senha(unsafe { GetLastError() }.0) {
+        if crate::rede::autenticar(HWND(job.hwnd as *mut c_void), &job.folder) {
+            a_ = attrs_raw(&job.folder);
+        }
+    }
     // raiz de unidade local recém-conectada: tenta por até ~1,5 s fora da thread da interface
     if a_.is_none() && !is_network_path(&job.folder) && job.folder.len() <= 3 && job.folder.len() >= 2 && job.folder.as_bytes()[1] == b':' {
         let root = format!("{}\\", &job.folder[..2]);
@@ -844,6 +878,22 @@ pub fn start_tag_view(mut job: TagViewJob) -> u32 {
                             tag_reconcile: Vec::new(),
                             already_sorted,
                         },
+                    );
+                }
+                return;
+            }
+            if tv == crate::base::VIEW_NETWORK {
+                let entries = crate::rede::computadores();
+                if !is_cur() {
+                    return;
+                }
+                let (entries, already_sorted) = sort_off_thread(entries, job.group_by, job.sort_col, job.sort_asc, false);
+                if is_cur() {
+                    post_msg(
+                        job.hwnd,
+                        crate::WM_APP_TAGVIEW,
+                        job.gen as usize,
+                        TagViewResult::Entries { gen: job.gen, tag_view: tv, entries, is_refresh: job.is_refresh, tag_reconcile: Vec::new(), already_sorted },
                     );
                 }
                 return;

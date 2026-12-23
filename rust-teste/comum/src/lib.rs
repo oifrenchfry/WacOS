@@ -14,6 +14,7 @@ pub mod edicao;
 pub mod versao;
 pub mod associacoes; // os apps do WacOS em "Abrir com" e em Aplicativos padrão do Windows
 pub mod ajustes;
+pub mod ps;
 pub mod ampliacao;
 pub mod barravideo;
 pub mod btaudio;
@@ -41,6 +42,7 @@ pub mod kit; // botão, interruptor, caixa, progresso e segmentos que todos os a
 pub mod idioma;
 pub mod impressao; // a folha Imprimir do Mac: impressoras, escolhas e o DC (sem o PrintDlgEx do Windows)
 pub mod leopard;
+pub mod listas; // listas de arquivos com nome (playlists do Música, álbuns do Fotos)
 pub mod nomes;
 pub mod palavras; // atalhos de palavra-chave do Spotlight
 pub mod atalhos_proprios; // atalhos próprios de Ajustes > Teclado (opcional)
