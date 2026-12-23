@@ -132,6 +132,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: WacOS-test-build
+          name: WacOS-ece2861
           path: pkg
           retention-days: 3
