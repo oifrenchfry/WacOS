@@ -298,6 +298,8 @@ pub struct S {
     pub slider_drag: bool,
     pub show_thumbs: bool,
     pub thumbnail_cache: bool,
+    /// a caixinha "Sugeridos" ao renomear
+    pub sugerir_nomes: bool,
     pub rel_dates: bool,
     pub thumb_fading: bool,
     pub pack_bmps: HashMap<String, Option<ID2D1Bitmap>>,
@@ -526,6 +528,7 @@ pub fn init(f: Fonts, ui_family: String, icon_family: String, body_weight: DWRIT
         slider_drag: false,
         show_thumbs: true,
         thumbnail_cache: false,
+        sugerir_nomes: true,
         rel_dates: true,
         thumb_fading: false,
         pack_bmps: HashMap::new(),

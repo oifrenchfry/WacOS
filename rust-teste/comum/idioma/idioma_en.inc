@@ -1,5 +1,10 @@
 // Traduções que entraram no main depois do ponto do porte (4d4a898..88055ba), lidas pelo build.rs junto com src/comum
 // textos que ainda apareciam em português (Ajustes, Finder, Time Machine e voz)
+// Finder: nomes sugeridos
+{ L"Sugeridos", L"Suggested" },
+{ L"Foto", L"Photo" },
+{ L"Vídeo", L"Video" },
+{ L"Sugerir Nomes de Arquivo", L"Suggest File Names" },
 // Fotos: Memórias e Mapa
 { L"Memórias", L"Memories" },
 { L"Mapa", L"Map" },
