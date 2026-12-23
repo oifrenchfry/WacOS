@@ -8,6 +8,11 @@ type L = (&'static str, [&'static str; 14]);
 
 #[rustfmt::skip]
 const T: &[L] = &[
+("Vertical", ["Vertical","Vertical","Vertical","Vertikal","Verticale","縦","垂直","세로","Вертикальный","Pionowy","Dikey","Dọc","عمودي","垂直"]),
+("Show Vertical Tabs", ["Mostrar Abas Verticais","Mostrar pestañas verticales","Afficher les onglets verticaux","Vertikale Tabs einblenden","Mostra pannelli verticali","縦型タブを表示","显示垂直标签页","세로 탭 보기","Показать вертикальные вкладки","Pokaż karty pionowe","Dikey Sekmeleri Göster","Hiện tab dọc","إظهار علامات التبويب العمودية","顯示垂直分頁"]),
+("Hide Vertical Tabs", ["Ocultar Abas Verticais","Ocultar pestañas verticales","Masquer les onglets verticaux","Vertikale Tabs ausblenden","Nascondi pannelli verticali","縦型タブを非表示","隐藏垂直标签页","세로 탭 가리기","Скрыть вертикальные вкладки","Ukryj karty pionowe","Dikey Sekmeleri Gizle","Ẩn tab dọc","إخفاء علامات التبويب العمودية","隱藏垂直分頁"]),
+("Dark Mode for This Site", ["Modo Escuro neste Site","Modo oscuro en este sitio","Mode sombre pour ce site","Dunkelmodus für diese Website","Modalità scura per questo sito","このサイトでダークモード","对此网站使用深色模式","이 사이트에 다크 모드 사용","Темный режим для этого сайта","Tryb ciemny dla tej witryny","Bu Site İçin Koyu Mod","Chế độ tối cho trang này","الوضع الداكن لهذا الموقع","為此網站使用深色模式"]),
+("Darken websites in Dark Mode", ["Escurecer os sites no Modo Escuro","Oscurecer los sitios en modo oscuro","Assombrir les sites en mode sombre","Websites im Dunkelmodus abdunkeln","Scurisci i siti in modalità scura","ダークモードでWebサイトを暗くする","深色模式下调暗网站","다크 모드에서 웹사이트 어둡게 하기","Затемнять сайты в темном режиме","Przyciemniaj witryny w trybie ciemnym","Koyu Modda siteleri koyulaştır","Làm tối trang web ở chế độ tối","تعتيم المواقع في الوضع الداكن","深色模式下調暗網站"]),
 ("File", ["Arquivo","Archivo","Fichier","Ablage","File","ファイル","文件","파일","Файл","Plik","Dosya","Tệp","ملف","檔案"]),
 ("Edit", ["Editar","Edición","Édition","Bearbeiten","Modifica","編集","编辑","편집","Правка","Edycja","Düzen","Sửa","تحرير","編輯"]),
 ("View", ["Visualizar","Visualización","Présentation","Darstellung","Vista","表示","显示","보기","Вид","Widok","Görüntü","Xem","عرض","顯示方式"]),

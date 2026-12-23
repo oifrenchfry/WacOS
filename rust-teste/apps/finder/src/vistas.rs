@@ -29,6 +29,12 @@ pub fn load_tag_items() {
         load_trash();
         return;
     }
+    if tv == VIEW_NETWORK {
+        if !crate::foto_exemplo() {
+            s().all = crate::rede::computadores();
+        }
+        return;
+    }
     if (VIEW_SMART..VIEW_SMART + 6).contains(&tv) {
         // Leopard, "Buscar por": a busca pronta no índice
         let mut v = Vec::new();
@@ -790,7 +796,7 @@ pub fn open_selection() {
 
 // ---- renomear e nova pasta
 pub fn start_rename(i: i32) {
-    if i < 0 || i as usize >= s().items.len() {
+    if i < 0 || i as usize >= s().items.len() || crate::rede::raiz_de_rede(&s().items[i as usize].path) {
         return;
     }
     select_only(i);

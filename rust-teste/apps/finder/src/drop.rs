@@ -468,6 +468,8 @@ fn attach_drag_image(d: &IDataObject, path: &str) {
 }
 pub fn start_drag_out() {
     let paths = selected_paths();
+    // um compartilhamento inteiro só pode virar atalho ou favorito (mover levaria tudo o que há nele)
+    let rede = paths.iter().any(|p| crate::rede::raiz_de_rede(p));
     if paths.is_empty() {
         return;
     }
@@ -480,7 +482,7 @@ pub fn start_drag_out() {
         s().drag = Drag::None;
         attach_drag_image(&d, &paths[0]);
         s().own_drag = true;
-        let _ = SHDoDragDrop(s().hwnd, &d, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
+        let _ = SHDoDragDrop(s().hwnd, &d, None, if rede { DROPEFFECT_LINK } else { DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK });
         s().own_drag = false;
     }
     set_drop_feedback(&spot());

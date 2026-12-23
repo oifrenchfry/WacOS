@@ -318,6 +318,9 @@ pub struct S {
     pub typed_at: u32,
     // Ir para a Pasta
     pub go_open: bool,
+    /// o que o painel do "Ir para a Pasta" está pedindo (painel::GO_*) e, ao renomear, qual pasta inteligente
+    pub go_modo: u8,
+    pub go_indice: usize,
     pub go: TextField,
     pub go_sugg: Vec<String>,
     pub go_sel: i32,
@@ -540,6 +543,8 @@ pub fn init(f: Fonts, ui_family: String, icon_family: String, body_weight: DWRIT
         typed: String::new(),
         typed_at: 0,
         go_open: false,
+        go_modo: 0,
+        go_indice: 0,
         go: TextField::default(),
         go_sugg: Vec::new(),
         go_sel: -1,
