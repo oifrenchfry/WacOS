@@ -240,9 +240,9 @@ fn pedir_fundamentos(simbolos: Vec<String>) {
         let agora = agora_unix() as i64;
         for s in v {
             let caminho = format!(
-                "/ws/fundamentals-timeseries/v1/finance/timeseries/{}?type=trailingMarketCap,trailingPeRatio,trailingDilutedEPS&period1={}&period2={agora}",
-                rede::url_encode(&s),
-                agora - 2 * 365 * 86400
+                "/ws/fundamentals-timeseries/v1/finance/timeseries/{id}?symbol={id}&type=trailingMarketCap,trailingPeRatio,trailingDilutedEPS&period1={}&period2={agora}",
+                agora - 2 * 365 * 86400,
+                id = rede::url_encode(&s)
             );
             let f = rede::get(HOST, &caminho, AGENTE, 1 << 20).and_then(|b| dados::fundamentos(&String::from_utf8_lossy(&b)));
             enviar(h, WM_FUNDAMENTOS, 0, (s, f.unwrap_or_default()));
@@ -496,6 +496,9 @@ fn cartoes(chave: &str, x0: f32, x1: f32, mut y: f32, dark: bool, tinta: Cor, ci
     let Some((_, v)) = a().noticias.get(chave) else { return y };
     let titulo_f = fmt_full(12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, true, None);
     let fonte_f = fmt_w(10.5, DWRITE_FONT_WEIGHT_BOLD);
+    unsafe {
+        let _ = titulo_f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    }
     let w = (x1 - x0 - 10.0) / 2.0;
     for (i, n) in v.iter().enumerate() {
         let x = x0 + (i % 2) as f32 * (w + 10.0);
@@ -503,7 +506,7 @@ fn cartoes(chave: &str, x0: f32, x1: f32, mut y: f32, dark: bool, tinta: Cor, ci
         if r.bottom > BARRA && r.top < size().height {
             fill(r, if dark { rgb(44, 44, 46, 1.0) } else { rgb(245, 245, 247, 1.0) }, 10.0);
             text(&n.fonte, &fonte_f, rf(r.left + 10.0, r.top + 6.0, r.right - 10.0, r.top + 22.0), tinta);
-            text(&n.titulo, &titulo_f, rf(r.left + 10.0, r.top + 24.0, r.right - 10.0, r.top + 60.0), tinta);
+            text(&n.titulo, &titulo_f, rf(r.left + 10.0, r.top + 24.0, r.right - 10.0, r.top + 58.0), tinta);
             if n.quando > 0 {
                 text(&ha(n.quando), &fmt(10.0), rf(r.left + 10.0, r.top + 61.0, r.right - 10.0, r.top + 76.0), cinza);
             }
@@ -599,7 +602,7 @@ fn paint() {
                         let selo = match a().selo {
                             0 => sinal(c.variacao(), casas(c.preco)),
                             1 => format!("{}%", sinal(c.percentual(), 2)),
-                            _ => a().fundamentos.get(s).and_then(|f| f.valor_mercado).map(|v| grande(v, virgula())).unwrap_or_else(|| "—".into()),
+                            _ => a().fundamentos.get(s).and_then(|f| f.valor_mercado).map(|v| grande(v, virgula())).unwrap_or_else(|| sinal(c.variacao(), casas(c.preco))),
                         };
                         text(&selo, &pct_f, pr, branco);
                     }
@@ -776,7 +779,7 @@ fn direita(x0: f32, x1: f32, altura: f32, dark: bool, tinta: Cor, cinza: Cor, fi
         let f = |v: Option<f64>| v.map(|v| numero(v, virgula())).unwrap_or_else(|| "—".into());
         let fu = a().fundamentos.get(&s).copied().unwrap_or_default();
         let gr = |v: Option<f64>| v.map(|v| grande(v, virgula())).unwrap_or_else(|| "—".into());
-        let nums = [
+        let mut nums = vec![
             (tr("Abertura"), f(d.abertura)),
             (tr("Máxima"), f(d.maxima)),
             (tr("Mínima"), f(d.minima)),
@@ -784,10 +787,11 @@ fn direita(x0: f32, x1: f32, altura: f32, dark: bool, tinta: Cor, cinza: Cor, fi
             (tr("Volume"), gr(d.volume)),
             (tr("Máx. 52 sem."), f(d.max_ano)),
             (tr("Mín. 52 sem."), f(d.min_ano)),
-            (tr("Valor de Mercado"), gr(fu.valor_mercado)),
-            (tr("P/L"), f(fu.pl)),
-            (tr("Lucro por Ação"), f(fu.lpa)),
         ];
+        // o Yahoo nem sempre manda estes três; sem nenhum, a linha some em vez de ficar só com traços
+        if fu.valor_mercado.is_some() || fu.pl.is_some() || fu.lpa.is_some() {
+            nums.extend([(tr("Valor de Mercado"), gr(fu.valor_mercado)), (tr("P/L"), f(fu.pl)), (tr("Lucro por Ação"), f(fu.lpa))]);
+        }
         let col = (x1 - x0) / 4.0;
         for (i, (k, v)) in nums.iter().enumerate() {
             let x = x0 + (i % 4) as f32 * col;
