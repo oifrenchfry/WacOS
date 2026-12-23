@@ -1168,6 +1168,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "wacos-adesivos"
+version = "0.1.0"
+dependencies = [
+ "wacos-comum",
+]
+
+[[package]]
 name = "wacos-ajustes"
 version = "0.1.0"
 dependencies = [
@@ -1202,6 +1209,14 @@ name = "wacos-barra-teste"
 version = "0.1.0"
 dependencies = [
  "windows",
+]
+
+[[package]]
+name = "wacos-bolsa"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "wacos-comum",
 ]
 
 [[package]]
@@ -1269,6 +1284,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wacos-dicionario"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "wacos-comum",
+]
+
+[[package]]
 name = "wacos-ferramentas"
 version = "0.1.0"
 dependencies = [
@@ -1283,6 +1306,13 @@ dependencies = [
  "wacos-comum",
  "windows-core",
  "zip",
+]
+
+[[package]]
+name = "wacos-fontes"
+version = "0.1.0"
+dependencies = [
+ "wacos-comum",
 ]
 
 [[package]]
@@ -1304,6 +1334,13 @@ name = "wacos-gancho"
 version = "0.1.0"
 dependencies = [
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "wacos-gravador"
+version = "0.1.0"
+dependencies = [
+ "wacos-comum",
 ]
 
 [[package]]
@@ -1447,6 +1484,13 @@ dependencies = [
 
 [[package]]
 name = "wacos-troca"
+version = "0.1.0"
+dependencies = [
+ "wacos-comum",
+]
+
+[[package]]
+name = "wacos-xadrez"
 version = "0.1.0"
 dependencies = [
  "wacos-comum",

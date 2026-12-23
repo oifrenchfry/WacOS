@@ -318,6 +318,12 @@ pub fn our_name(exe: &str) -> String {
         ("wacosquicktime.exe", "QuickTime Player", "QuickTime Player"),
         ("wacosforcequit.exe", "Forçar Encerrar Aplicativos", "Force Quit Applications"),
         ("wacosarchiveutility.exe", "Utilitário de Arquivamento", "Archive Utility"),
+        ("wacosstickies.exe", "Notas Adesivas", "Stickies"),
+        ("wacosdictionary.exe", "Dicionário", "Dictionary"),
+        ("wacosfontbook.exe", "Catálogo de Fontes", "Font Book"),
+        ("wacoschess.exe", "Xadrez", "Chess"),
+        ("wacosvoicememos.exe", "Gravador", "Voice Memos"),
+        ("wacosstocks.exe", "Bolsa", "Stocks"),
     ];
     NAMES.iter().find(|n| n.0 == f).map(|n| tr_pick(n.1, n.2)).unwrap_or_default()
 }
@@ -330,6 +336,7 @@ pub fn our_name_label(nome: &str) -> String {
         ("Archive Utility", "WacOSArchiveUtility.exe"), ("Calendar", "WacOSCalendar.exe"), ("Clock", "WacOSClock.exe"), ("Weather", "WacOSWeather.exe"),
         ("Maps", "WacOSMaps.exe"), ("Contacts", "WacOSContacts.exe"), ("Photos", "WacOSPhotos.exe"), ("Photo Booth", "WacOSPhotoBooth.exe"), ("Music", "WacOSMusic.exe"),
         ("Force Quit Applications", "WacOSForceQuit.exe"),
+        ("Stickies", "WacOSStickies.exe"), ("Dictionary", "WacOSDictionary.exe"), ("Font Book", "WacOSFontBook.exe"), ("Chess", "WacOSChess.exe"), ("Voice Memos", "WacOSVoiceMemos.exe"), ("Stocks", "WacOSStocks.exe"),
     ];
     EXES.iter().find(|e| e.0.eq_ignore_ascii_case(nome.trim())).map(|e| our_name(e.1)).unwrap_or_default()
 }
@@ -1599,6 +1606,7 @@ fn pack_icon_for(a: &App) -> String {
         ("systemsettings", "settings"), ("ajustes", "settings"), ("ajustesdosistema", "settings"), ("mbam", "malwarebytes"), ("steamwebhelper", "steam"), ("ms-teams", "teams"), ("olk", "outlook"),
         ("sublime_text", "sublimetext"),
         ("quicktime", "quicktimeplayer"),
+        ("stickies", "stickynotes"),
     ];
     let mut exe_base = base_name(&a.exe).to_string();
     if exe_base.len() > 4 {

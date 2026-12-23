@@ -37,7 +37,7 @@ https://github.com/user-attachments/assets/02e58b90-9ccb-4b63-852a-8c0ebd2c3375
 - **Real Liquid Glass**, with live refraction over whatever is behind it.
 - **Dock, Spotlight, Control Center**, Notification Center, Mission Control, Launchpad and an optional Dynamic Island.
 - **Mac title bars, alerts and Open/Save panels** in place of the Windows ones, on your other apps too.
-- **Built-in apps:** Finder, System Settings, Notes, Calendar, Music, Photos, Preview, Terminal, Weather, Maps and more.
+- **Built-in apps:** Finder, System Settings, Notes, Calendar, Music, Photos, Preview, Terminal, Weather, Maps, Stickies, Voice Memos, Dictionary, Font Book, Chess, Stocks and more.
 - **Siri with AI**, using the service you choose with your own key, or a model running on your PC.
 - **Native Rust and lightweight:** no Electron, no web views, about 1% of one CPU core at rest.
 
