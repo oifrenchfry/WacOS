@@ -38,6 +38,11 @@ pub fn run_verb(verb: &str) {
     if paths.is_empty() {
         return;
     }
+    // um servidor ou compartilhamento inteiro não se apaga nem recorta
+    if (verb == "delete" || verb == "cut") && paths.iter().any(|p| crate::rede::raiz_de_rede(p)) {
+        flash(&tr("Não é possível apagar ou mover um servidor ou uma pasta compartilhada"));
+        return;
+    }
     if s().tag_view == VIEW_TRASH && (verb == "copy" || verb == "cut") {
         trash_clipboard(&paths, verb == "cut");
         return;
@@ -877,6 +882,11 @@ pub fn show_context_menu(mut screen: POINT, keyboard: bool, keep_point: bool) {
         }
         let p = pt(cp.x as f32 / s().scale, cp.y as f32 / s().scale);
         let k = hit_side(p);
+        if k >= 0 && s().side[k as usize].salva > 0 {
+            let i = s().side[k as usize].salva - 1;
+            crate::inteligentes::menu(i, screen);
+            return;
+        }
         if k >= 0 && s().side[k as usize].path.is_empty() {
             return; // etiqueta: sem menu por enquanto
         }
@@ -922,6 +932,24 @@ pub fn show_context_menu(mut screen: POINT, keyboard: bool, keep_point: bool) {
             _ => {}
         }
         crate::vistas::refresh_tag_view();
+        return;
+    }
+    // a visão Rede e os compartilhamentos de um servidor: não são arquivos (nada de Lixo, Renomear ou Nova Pasta)
+    if s().tag_view == VIEW_NETWORK || crate::rede::servidor_de(&folder).is_some() {
+        let itens = if paths.is_empty() {
+            vec![Item::new(tr("Conectar ao Servidor…"), 9).shortcut("Ctrl+K")]
+        } else {
+            vec![Item::new(tr("Abrir"), 1), Item::new(tr("Abrir em Nova Aba"), 6), Item::new(tr("Abrir em Nova Janela"), 2), Item::sep(), Item::new(copy_path_label(&paths), 7)]
+        };
+        match ctxmenu::show_items(s().hwnd, screen, &itens) {
+            1 => navigate(&paths[0], true, "", false),
+            2 => open_new_window(&paths[0]),
+            6 => new_tab(&paths[0]),
+            7 => copy_pathnames(&paths),
+            9 => crate::painel::servidor_open(),
+            _ => {}
+        }
+        crate::invalidate();
         return;
     }
     if folder.is_empty() && paths.is_empty() && s().tag_view == VIEW_COMPUTER {
