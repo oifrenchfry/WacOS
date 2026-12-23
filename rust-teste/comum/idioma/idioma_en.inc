@@ -1,5 +1,15 @@
 // Traduções que entraram no main depois do ponto do porte (4d4a898..88055ba), lidas pelo build.rs junto com src/comum
 // textos que ainda apareciam em português (Ajustes, Finder, Time Machine e voz)
+// Música: playlists
+{ L"Playlists", L"Playlists" },
+{ L"Adicionar à Playlist", L"Add to Playlist" },
+{ L"Remover da Playlist", L"Remove from Playlist" },
+{ L"Mover para Cima", L"Move Up" },
+{ L"Mover para Baixo", L"Move Down" },
+{ L"Apagar esta playlist? As músicas continuam na biblioteca.", L"Delete this playlist? The songs stay in your library." },
+{ L"Clique com o botão direito numa música para adicioná-la a esta playlist.", L"Right-click a song to add it to this playlist." },
+{ L"%d músicas, %d min", L"%d songs, %d min" },
+{ L"1 música, %d min", L"1 song, %d min" },
 { L"Confere de novo no GitLab.", L"Check GitLab again." },
 { L"O WacOS confere o GitLab ao entrar e a cada 6 horas e mostra uma notificação quando sai uma versão nova.", L"WacOS checks GitLab at sign-in and every 6 hours, and shows a notification when a new version is out." },
 { L"Os outros apps ficam numa faixa lateral; clique ou arraste uma miniatura para trazer ou agrupar apps.", L"Other apps stay in a strip on the side; click or drag a thumbnail to bring apps forward or group them." },
