@@ -1564,3 +1564,7 @@
 { L"Lendo o texto…", L"Reading text…" },
 { L"%d de %d", L"%d of %d" },
 { L"Não foi possível ler o texto.", L"Couldn't read the text." },
+// Captura de Tela: gravar a tela
+{ L"Gravar", L"Record" },
+{ L"Gravação de Tela %04d-%02d-%02d às %02d.%02d.%02d", L"Screen Recording %04d-%02d-%02d at %02d.%02d.%02d" },
+{ L"Não foi possível gravar a tela.", L"Couldn't record the screen." },
