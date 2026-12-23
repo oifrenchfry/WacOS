@@ -78,6 +78,11 @@ pub fn aplicar(id: u32) {
 
 static APLICADAS: Global<std::collections::BTreeSet<u32>> = Global::new(std::collections::BTreeSet::new());
 
+/// o motor está escurecendo a aba `id`
+pub fn escurecida(id: u32) -> bool {
+    APLICADAS.get().contains(&id)
+}
+
 pub fn aplicar_todas() {
     let ids: Vec<u32> = a().abas.iter().map(|t| t.id).collect();
     for id in ids {

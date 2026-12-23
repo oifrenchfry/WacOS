@@ -207,7 +207,9 @@ fn cor_barra_base() -> Cor {
 }
 /// a cor da barra: a do site (Ajustes > Abas > Mostrar cor na barra de abas) ou a do tema
 fn cor_barra() -> Cor {
-    let usa_site = a().ajustes.cor_na_barra && a().vista == Vista::Pagina && !a().privado;
+    // página escurecida pelo Safari: a cor que o site declara é a clara, a barra fica na do tema
+    let escurecida = !a().abas.is_empty() && crate::paginas_escuras::escurecida(a().cur().id);
+    let usa_site = a().ajustes.cor_na_barra && a().vista == Vista::Pagina && !a().privado && !escurecida;
     if usa_site {
         if let Some(c) = a().cur().cor.filter(|_| !a().cur().inicio) {
             return c;

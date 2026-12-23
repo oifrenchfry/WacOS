@@ -235,6 +235,17 @@ pub fn rebuild_sidebar_from_cache() {
             e.fav = i as i32;
             out.push(e);
         }
+        // as buscas salvas logo abaixo, para aparecerem sem rolar
+        crate::inteligentes::recarregar();
+        let salvas = crate::inteligentes::todas();
+        if !salvas.is_empty() {
+            out.push(side(&tr("Pastas Inteligentes"), "", 0, true));
+            for (i, p) in salvas.iter().enumerate() {
+                let mut e = side(&p.nome, "", 0xE8B7, false);
+                e.salva = i + 1;
+                out.push(e);
+            }
+        }
     };
     let clouds = s().side_clouds_cache.clone();
     let net_hood = s().side_nethood_cache.clone();
@@ -277,17 +288,6 @@ pub fn rebuild_sidebar_from_cache() {
                 e.tag = t as i32;
                 out.push(e);
             }
-        }
-    }
-    // as buscas salvas, num título só (nos dois temas)
-    crate::inteligentes::recarregar();
-    let salvas = crate::inteligentes::todas();
-    if !salvas.is_empty() {
-        out.push(side(&tr("Pastas Inteligentes"), "", 0, true));
-        for (i, p) in salvas.iter().enumerate() {
-            let mut e = side(&p.nome, "", 0xE8B7, false);
-            e.salva = i + 1;
-            out.push(e);
         }
     }
     s().side = out;
