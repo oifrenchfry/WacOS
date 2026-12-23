@@ -3562,6 +3562,10 @@ pub fn bandeja_mudou() {
     }
 }
 fn render_if_changed() {
+    // tela apagada ou bloqueada: o relógio com segundos redesenhava a barra a cada segundo para ninguém
+    if crate::leve::ninguem_vendo() {
+        return;
+    }
     let st = &s().st;
     let mut sig = format!("{}|{}|{}|{}|{:?}", s().app_name, clock_text(), ui::dark() as i32, s().titles.join(""), barra_cor_fixa());
     // A linha possui timer leve próprio; atualiza o cache aqui só quando o texto mudou.

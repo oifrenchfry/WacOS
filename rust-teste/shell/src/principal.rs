@@ -2673,6 +2673,7 @@ unsafe extern "system" fn msg_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LR
         return LRESULT(0);
     }
     if m == WM_WTSSESSION_CHANGE && matches!(w_.0 as u32, WTS_SESSION_LOCK | WTS_SESSION_UNLOCK) {
+        crate::leve::sessao_bloqueada(w_.0 as u32 == WTS_SESSION_LOCK);
         if w_.0 as u32 == WTS_SESSION_LOCK {
             ilha::media_wake_lock(); // a tela de bloqueio recebe a música tocando (#570)
         }

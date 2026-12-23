@@ -93,6 +93,14 @@ pub fn economia() -> bool {
 pub fn tela_apagada() -> bool {
     TELA_APAGADA.load(Ordering::Relaxed)
 }
+static SESSAO_BLOQUEADA: AtomicBool = AtomicBool::new(false);
+pub fn sessao_bloqueada(sim: bool) {
+    SESSAO_BLOQUEADA.store(sim, Ordering::Relaxed);
+}
+/// tela apagada ou sessão do Windows bloqueada: não há o que desenhar
+pub fn ninguem_vendo() -> bool {
+    tela_apagada() || SESSAO_BLOQUEADA.load(Ordering::Relaxed)
+}
 /// relê modo_leve, a bateria e o PC; true = mudou (quem chama recarrega o vidro)
 pub fn atualizar() -> bool {
     let e = EST.get();
