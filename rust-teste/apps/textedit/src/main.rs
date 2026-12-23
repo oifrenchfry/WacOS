@@ -1,6 +1,10 @@
 //! TextEdit (src\textedit\main.cpp): documento .rtf ou .txt no RichEdit do Windows, com a barra de formatação do
-//! Mac por cima (desenhada em Direct2D). Ctrl+N/O/S/Shift+S/Shift+T/B/I/U/W como no C++.
+//! Mac por cima (desenhada em Direct2D). Ctrl+N/O/S/Shift+S/Shift+T/B/I/U/W como no C++. Buscar e substituir em
+//! localizar.rs (Ctrl+F/H/G/E), imprimir em imprimir.rs (Ctrl+P). Teste: --foto com --localizar mostra a faixa.
 #![windows_subsystem = "windows"]
+
+mod imprimir;
+mod localizar;
 
 use comum::app2d::{self, *};
 use comum::ctxmenu::{self, Item};
@@ -62,6 +66,9 @@ struct App {
     hover: i32,
     spacing: f32,
     tf: std::collections::HashMap<&'static str, IDWriteTextFormat>,
+    faixa: localizar::Faixa,
+    /// a cópia do documento que está para ser impressa (nula sem a folha Imprimir aberta)
+    papel: HWND,
 }
 static A: Global<Option<App>> = Global::new(None);
 fn a() -> &'static mut App {
@@ -187,25 +194,29 @@ fn layout() {
         let _ = GetClientRect(wnd(), &mut r);
         let s_ = sc();
         let gg = bar() > 0.0;
-        let plain = a().plain;
-        let top = ((if gg {
-            if plain {
-                32.0
-            } else {
-                100.0
-            }
-        } else if plain {
-            0.0
-        } else {
-            TBAR
-        }) * s_)
-            .round() as i32;
+        let barra = altura_barra();
+        let top = ((barra + localizar::altura()) * s_).round() as i32;
+        localizar::posicionar(barra);
         let _ = SetWindowPos(a().edit, None, 0, top, r.right, r.bottom - top, SWP_NOZORDER);
         let m = ((if gg { 5.0 } else { 22.0 }) * s_).round() as i32;
         let v = ((if gg { 3.0 } else { 14.0 }) * s_).round() as i32;
         let fr = RECT { left: m, top: v, right: r.right - m, bottom: r.bottom - top - v };
         send(EM_SETRECT, 0, &fr as *const _ as isize);
         invalidate();
+    }
+}
+/// a altura da barra de formatação, em pontos
+fn altura_barra() -> f32 {
+    if bar() > 0.0 {
+        if a().plain {
+            32.0
+        } else {
+            100.0
+        }
+    } else if a().plain {
+        0.0
+    } else {
+        TBAR
     }
 }
 fn ext_lower(p: &str) -> String {
@@ -818,6 +829,7 @@ fn paint() {
     }
     if bar() > 0.0 {
         paint_golden();
+        localizar::pintar(altura_barra());
         end_paint();
         return;
     }
@@ -868,6 +880,7 @@ fn paint() {
         boxf(B::List, 30.0, "\u{E8FD}", "icon", pf.Base.wNumbering.0 != 0, false, &mut x);
         fill(rf(0.0, TBAR - 1.0, sz.width, TBAR), if d { rgb(0, 0, 0, 0.6) } else { rgb(0, 0, 0, 0.12) }, 0.0);
     }
+    localizar::pintar(altura_barra());
     end_paint();
 }
 
@@ -914,10 +927,16 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
             }
             WM_COMMAND => {
-                if HWND(l.0 as *mut _) == a().edit && hiword(w_.0) == EN_CHANGE {
-                    set_title();
+                let de = HWND(l.0 as *mut _);
+                if hiword(w_.0) == EN_CHANGE && !de.0.is_null() {
+                    if de == a().edit {
+                        set_title();
+                    }
+                    localizar::mudou(de);
                 }
             }
+            comum::windows::Win32::UI::WindowsAndMessaging::WM_CTLCOLOREDIT => return localizar::cor_do_campo(comum::windows::Win32::Graphics::Gdi::HDC(w_.0 as *mut _)),
+            imprimir::WM_TE_FOLHA => imprimir::folha_fechou(l),
             WM_MOUSEMOVE => {
                 let (x, y) = (get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
                 let hv = a().btns.iter().rposition(|b| in_rect(&b.1, x, y)).map(|i| i as i32).unwrap_or(-1);
@@ -936,6 +955,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_LBUTTONDOWN => {
                 let (x, y) = (get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
+                if localizar::clique(x, y) {
+                    return LRESULT(0);
+                }
                 if let Some((id, r)) = a().btns.iter().find(|b| in_rect(&b.1, x, y)).copied() {
                     let scr = to_screen(h, (r.left * s_).round() as i32, (r.bottom * s_).round() as i32);
                     action(id, scr);
@@ -987,6 +1009,7 @@ fn main() {
         ("ctlb", f(12.5, b, C, None)),
         ("ctli", italico(&fam, 12.5)),
         ("ruler", f(9.5, n, DWRITE_TEXT_ALIGNMENT_LEADING, None)),
+        ("conta", f(11.0, n, DWRITE_TEXT_ALIGNMENT_TRAILING, None)),
     ] {
         t.insert(k, v);
     }
@@ -1032,11 +1055,17 @@ fn main() {
     unsafe {
         let _ = SetFocus(a().edit);
     }
+    if modo_foto() && tem_arg("--localizar") {
+        localizar::abrir(true);
+    }
     foto_timer(1500);
     // atalhos (o RichEdit tem o foco: vêm pelo laço de mensagens)
     unsafe {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if msg.message == WM_KEYDOWN && localizar::tecla(&msg) {
+                continue;
+            }
             if msg.message == WM_KEYDOWN && key_down(VK_CONTROL.0) {
                 let shift = key_down(VK_SHIFT.0);
                 let plain = a().plain;

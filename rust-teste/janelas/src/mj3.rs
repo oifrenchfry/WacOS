@@ -382,6 +382,8 @@ pub unsafe extern "system" fn overlay_proc(h: HWND, m: u32, w_: WPARAM, l: LPARA
                     } else if k == 1 && st & WS_MINIMIZEBOX.0 != 0 {
                         notify_minimize(i.owner);
                         let _ = ShowWindow(i.owner, SW_MINIMIZE);
+                    } else if k == 2 && st & WS_MAXIMIZEBOX.0 != 0 && comum::ampliacao::verde_tela_cheia(i.owner) {
+                        // o Shell pôs em tela cheia (como no Mac; com ⌥, ou o ajuste desligado, amplia como antes)
                     } else if k == 2 && st & WS_MAXIMIZEBOX.0 != 0 && i.custom {
                         if !comum::ampliacao::alternar_cantos(i.owner, false) {
                             let _ = ShowWindow(i.owner, if zoomed(i.owner) { SW_RESTORE } else { SW_MAXIMIZE }); // (o Chromium ignora o SC_MAXIMIZE postado)

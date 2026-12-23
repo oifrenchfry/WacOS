@@ -18,6 +18,7 @@ use comum::windows::Win32::UI::Input::KeyboardAndMouse::*;
 use comum::windows::Win32::UI::WindowsAndMessaging::*;
 use comum::*;
 
+use crate::espaco_cheio::{self, Acao};
 use crate::{apps, backdrop, liquid, log, shell, ui};
 
 static OWNER: Global<HWND> = Global::new(HWND(std::ptr::null_mut()));
@@ -544,6 +545,10 @@ pub fn show(target: HWND, p: POINT) {
             MItem::new(tr("Superior Direito"), 21),
             MItem::new(tr("Inferior Esquerdo"), 22),
             MItem::new(tr("Inferior Direito"), 23),
+            MItem::sep(),
+            MItem::new(tr("Tela Inteira"), 40),
+            MItem::new(tr("Esquerda da Tela"), 41),
+            MItem::new(tr("Direita da Tela"), 42),
         ];
         ctxmenu::plain_next();
         let _ = SetForegroundWindow(*OWNER.get());
@@ -624,6 +629,10 @@ fn executar(target: HWND, id: i32) {
                 }
                 let _ = SetForegroundWindow(target);
             }
+            // Tela Cheia: num Espaço próprio (41 e 42: Split View); a janela que não aceita fica como antes
+            40 if espaco_cheio::aceita(target) => espaco_cheio::pedir(target, Acao::Tela),
+            41 if espaco_cheio::aceita(target) => espaco_cheio::pedir(target, Acao::Esquerda),
+            42 if espaco_cheio::aceita(target) => espaco_cheio::pedir(target, Acao::Direita),
             40 => {
                 // Tela Inteira
                 let _ = ShowWindow(target, SW_MAXIMIZE);
