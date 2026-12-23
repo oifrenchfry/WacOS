@@ -28,7 +28,7 @@ try {
         }
     }
 
-    & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\instalar.ps1" -Atualizar -Silencioso
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\instalar.ps1" -Atualizar -Silencioso -FecharFinder
     if ($LASTEXITCODE -ne 0) { throw "The installer stopped (see the message above). If WacOS does not start, run GO-BACK.cmd." }
     Write-Host "`nDone. The test build is installed. To return to the version you had, run GO-BACK.cmd." -ForegroundColor Green
 } catch {

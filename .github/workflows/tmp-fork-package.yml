@@ -18,7 +18,7 @@ jobs:
           path: kit
       - uses: actions/checkout@v4
         with:
-          ref: 33e7fc923b81660841c2c0e6763418cec473cd60
+          ref: ${{ github.sha }}
           path: src
 
       - name: Rust targets
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: WacOS-test-build
-          run-id: 51373503734
+          run-id: 51391855431
           github-token: ${{ github.token }}
           path: previous
 
@@ -72,11 +72,20 @@ jobs:
           Start-Sleep 25
           if (-not (Get-Process WacOSShell -ErrorAction SilentlyContinue)) { throw 'the old copy did not start on the runner' }
 
-          & powershell -NoProfile -ExecutionPolicy Bypass -File "$env:GITHUB_WORKSPACE\previous\fork-install.ps1"
-          if ($LASTEXITCODE -ne 0) { throw 'install of the earlier build failed' }
-          Start-Sleep 30
-          $was = Get-Content "$dest\bin\versao.txt" -TotalCount 1
-          Write-Output "::notice::earlier build installed first: $was"
+          # the case that stopped on a real PC: a Finder window is open while installing
+          function Open-Finder {
+            if (-not (Get-Process WacOSShell -ErrorAction SilentlyContinue)) { Start-Process "$dest\bin\WacOSShell.exe" -WorkingDirectory "$dest\bin"; Start-Sleep 25 }
+            Start-Process "$dest\bin\WacOSFinder.exe" -ArgumentList 'C:\Windows'
+            Start-Sleep 12
+            $w = @(Get-Process WacOSFinder -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
+            if (-not $w) { Write-Output '::error::no Finder window opened on the runner'; exit 1 }
+          }
+          Open-Finder
+          $ErrorActionPreference = 'Continue'
+          $out = & powershell -NoProfile -ExecutionPolicy Bypass -File "$env:GITHUB_WORKSPACE\previous\fork-install.ps1" *>&1 | Out-String
+          Write-Output "::notice::previous installer with a Finder window open, exit $($LASTEXITCODE): $(($out.Trim() -split "`r?`n" | Where-Object { $_ -match 'remaining|Still open|Done' }) -join ' ')"
+          $ErrorActionPreference = 'Stop'
+          Open-Finder
 
           & powershell -NoProfile -ExecutionPolicy Bypass -File "$pkg\fork-install.ps1"
           if ($LASTEXITCODE -ne 0) { throw 'install failed' }
@@ -91,6 +100,8 @@ jobs:
           & powershell -NoProfile -ExecutionPolicy Bypass -File "$dest\tools\atualizar-github.ps1" -Verificar -Saida "$env:TEMP\check.txt" -Bin "$dest\bin"
           Write-Output "::notice::update check: $((Get-Content "$env:TEMP\check.txt") -join ' | ')"
 
+          Open-Finder
+          $ErrorActionPreference = 'Continue'
           $out = & powershell -NoProfile -ExecutionPolicy Bypass -File "$pkg\fork-goback.ps1" *>&1 | Out-String
           if ($LASTEXITCODE -ne 0) { Write-Output "::error::go back said: $($out.Trim() -replace "`r?`n", '%0A')"; exit 1 }
           $back = Snapshot

@@ -11,7 +11,7 @@
 # escolhidos (atalhos no Menu Iniciar, pasta "WacOS"), só as barras de título do Mac nos outros programas
 # (WacOSTitleBars.exe) ou apps + barras. Fora do completo: a barra de tarefas do Windows, o Explorador e as pastas
 # ficam como estão e não há tarefa de login do Shell.
-param([switch]$Atualizar, [switch]$Silencioso)
+param([switch]$Atualizar, [switch]$Silencioso, [switch]$FecharFinder)
 $ErrorActionPreference = 'Stop'
 $src  = $PSScriptRoot
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\WacOS'
@@ -119,11 +119,29 @@ if (Get-Process WacOSTitleBars -ErrorAction SilentlyContinue) {
 }
 
 # Reconfira inclusive os residentes e os apps abertos durante a saída do Shell.
-for ($i = 0; $i -lt 10 -and (Get-Process $apps -ErrorAction SilentlyContinue); $i++) {
+# O Shell, ao sair, leva só o Finder reserva (escondido) e a Captura residente. Uma janela do Finder aberta continua, e é
+# comum: o instalador costuma ser aberto por ela. Pede às janelas que fechem (numa atualização sozinha, -Silencioso, só
+# com -FecharFinder) e encerra os residentes que sobrarem sem janela.
+$fechar = $FecharFinder -or -not $Silencioso
+$semUso = $residentes + 'WacOSWindow32Host', 'SequoiaWindow32Host'
+for ($i = 0; $i -lt 60; $i++) {
+    $resto = @(Get-Process $apps -ErrorAction SilentlyContinue)
+    if (-not $resto) { break }
+    if ($fechar -and $i % 4 -eq 2) {
+        foreach ($p in $resto | Where-Object { $_.ProcessName -in $residentes -and $_.MainWindowHandle -ne 0 }) { [void]$p.CloseMainWindow() }
+    }
+    if ($i -ge 12) {
+        $resto | Where-Object { $_.ProcessName -in $semUso -and $_.MainWindowHandle -eq 0 } | Stop-Process -Force -ErrorAction SilentlyContinue
+    }
     Start-Sleep -Milliseconds 500
 }
-if (Get-Process $apps -ErrorAction SilentlyContinue) {
-    throw 'Close the remaining WacOS apps before trying again.'
+$resto = @(Get-Process $apps -ErrorAction SilentlyContinue)
+if ($resto) {
+    $nomes = ($resto | ForEach-Object { if ($_.MainWindowTitle) { "$($_.ProcessName) ($($_.MainWindowTitle))" } else { $_.ProcessName } } | Sort-Object -Unique) -join ', '
+    # nada foi trocado ainda: o WacOS que estava aberto volta
+    $antigo = Join-Path $dest 'bin\WacOSShell.exe'
+    if ($shellAberto -and (Test-Path $antigo)) { Start-Process $antigo -WorkingDirectory (Split-Path $antigo) }
+    throw "Still open: $nomes. Close them and run the installer again. / Ainda abertos: $nomes."
 }
 
 # 1. Programas, ícones e sons

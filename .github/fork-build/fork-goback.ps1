@@ -17,6 +17,12 @@ try {
     }
     for ($i = 0; $i -lt 40 -and (Get-Process WacOSShell -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
     if (Get-Process WacOSShell -ErrorAction SilentlyContinue) { throw 'WacOS did not close. Press Ctrl+Alt+Shift+F12, then run GO-BACK.cmd again.' }
+    for ($i = 0; $i -lt 40; $i++) {
+        $windows = @(From-Install | Where-Object { $_.ProcessName -in $background -and $_.MainWindowHandle -ne 0 })
+        if (-not $windows) { break }
+        if ($i % 4 -eq 0) { foreach ($p in $windows) { [void]$p.CloseMainWindow() } }
+        Start-Sleep -Milliseconds 500
+    }
     From-Install | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
 

@@ -3,7 +3,7 @@ passing builds on.
 
 INSTALL
 1. Right-click the downloaded zip > Extract All. Keep the extracted folder.
-2. Close all WacOS apps.
+2. Close all WacOS apps and let any file copy finish. Open Finder windows are closed for you.
 3. Double-click INSTALL.cmd. If Windows warns, choose More info > Run anyway.
    WacOS closes, is replaced, and opens again.
 
