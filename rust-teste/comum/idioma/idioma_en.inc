@@ -1560,3 +1560,7 @@
 { L"1 encontrado", L"1 found" },
 { L"%d encontrados", L"%d found" },
 { L"Não foi possível imprimir.", L"Couldn't print." },
+// Pré-Visualização: buscar no texto
+{ L"Lendo o texto…", L"Reading text…" },
+{ L"%d de %d", L"%d of %d" },
+{ L"Não foi possível ler o texto.", L"Couldn't read the text." },
