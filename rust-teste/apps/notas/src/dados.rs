@@ -5,6 +5,8 @@ use std::collections::HashMap;
 
 use comum::*;
 
+use crate::cofre::{self, Chave, Sal};
+
 pub const S_TITLE: u8 = 0;
 pub const S_HEADING: u8 = 1;
 pub const S_SUBHEADING: u8 = 2;
@@ -35,7 +37,6 @@ pub const K_FILE: u8 = 2;
 /// texto em UTF-16 (o editor anda por unidades, como o C++)
 pub type WStr = Vec<u16>;
 
-#[cfg_attr(test, derive(Debug))]
 #[derive(Clone, Default, PartialEq)]
 #[cfg_attr(test, derive(Debug))]
 pub struct Para {
@@ -62,6 +63,14 @@ pub struct Snap {
     pub ap: i32,
     pub ao: i32,
 }
+/// o bloqueio de uma nota: o corpo cifrado e, só enquanto aberta, a chave
+pub struct Cofre {
+    pub sal: Sal,
+    /// None = fechada: paras só tem o título
+    pub chave: Option<Chave>,
+    pub dados: String,
+}
+
 #[derive(Default)]
 pub struct Note {
     pub id: String,
@@ -78,6 +87,7 @@ pub struct Note {
     pub redo: Vec<Snap>,
     pub last_edit_kind: i32,
     pub last_edit_at: u64,
+    pub cofre: Option<Cofre>,
 }
 fn no_tabs(s: &[u16]) -> String {
     String::from_utf16_lossy(s).replace('\t', " ").chars().take(200).collect()
@@ -96,6 +106,9 @@ impl Note {
     }
     /// primeira linha de texto depois do título
     pub fn preview(&self) -> String {
+        if self.fechada() {
+            return tr("Bloqueada");
+        }
         let mut first = true;
         for p in &self.paras {
             let Some(a) = first_non_space(&p.text) else { continue };
@@ -107,8 +120,49 @@ impl Note {
         }
         tr("Nenhum texto adicional")
     }
+    /// bloqueada e ainda fechada (sem a senha nesta sessão)
+    pub fn fechada(&self) -> bool {
+        self.cofre.as_ref().is_some_and(|c| c.chave.is_none())
+    }
+    /// abre com a chave; false se ela não serve
+    pub fn abrir(&mut self, chave: Chave) -> bool {
+        let Some(c) = &mut self.cofre else { return false };
+        if c.chave.is_some() {
+            return true;
+        }
+        let Some(t) = cofre::decifrar(&chave, &c.dados) else { return false };
+        c.chave = Some(chave);
+        self.paras = deserialize(&t);
+        true
+    }
+    /// passa a ser uma nota bloqueada (continua aberta até `fechar`); false se tem anexos, que ficariam à vista
+    pub fn bloquear(&mut self, sal: Sal, chave: Chave) -> bool {
+        if self.cofre.is_some() || self.paras.iter().any(|p| p.kind == K_FILE) {
+            return false;
+        }
+        self.cofre = Some(Cofre { sal, chave: Some(chave), dados: String::new() });
+        self.dirty = true;
+        true
+    }
+    /// grava e esquece o texto e a chave
+    pub fn fechar(&mut self) {
+        if self.cofre.as_ref().is_none_or(|c| c.chave.is_none()) {
+            return;
+        }
+        save_note(self);
+        if self.dirty {
+            return; // não gravou: melhor continuar aberta que perder o texto
+        }
+        let titulo = self.title();
+        self.paras = vec![so_titulo(&titulo)];
+        self.undo.clear();
+        self.redo.clear();
+        if let Some(c) = &mut self.cofre {
+            c.chave = None;
+        }
+    }
     pub fn empty(&self) -> bool {
-        self.paras.iter().all(|p| first_non_space(&p.text).is_none())
+        self.cofre.is_none() && self.paras.iter().all(|p| first_non_space(&p.text).is_none())
     }
     pub fn plain_text(&self) -> String {
         self.paras.iter().map(|p| String::from_utf16_lossy(&p.text)).collect::<Vec<_>>().join("\r\n")
@@ -259,9 +313,13 @@ fn read_note(path: &str, id: &str) -> Option<Box<Note>> {
     let txt = read_file(path)?;
     let sep = txt.find("\n---\n")?;
     let mut n = Box::new(Note { id: id.to_string(), disk_time: mtime(path), ..Default::default() });
+    let (mut trancada, mut sal, mut titulo) = (false, None, String::new());
     for line in txt[..sep].lines() {
         let Some((k, v)) = line.trim_end_matches('\r').split_once('=') else { continue };
         match k {
+            "trancada" => trancada = v == "1",
+            "sal" => sal = cofre::de_hex(v).and_then(|b| Sal::try_from(b).ok()),
+            "titulo" => titulo = v.into(),
             "pasta" => n.folder = v.into(),
             "anterior" => n.prev_folder = v.into(),
             "criada" => n.created = v.parse().unwrap_or(0),
@@ -271,7 +329,12 @@ fn read_note(path: &str, id: &str) -> Option<Box<Note>> {
             _ => {}
         }
     }
-    n.paras = deserialize(&txt[sep + 5..]);
+    if trancada {
+        n.cofre = Some(Cofre { sal: sal?, chave: None, dados: txt[sep + 5..].trim().to_string() });
+        n.paras = vec![so_titulo(&titulo)];
+    } else {
+        n.paras = deserialize(&txt[sep + 5..]);
+    }
     if n.folder.is_empty() || (n.folder != "apagadas" && find_folder(&n.folder).is_none()) {
         n.folder = "notas".into();
     }
@@ -309,7 +372,12 @@ pub fn sync(keep: *const Note) -> bool {
             Some(i) if &*st.notes[i] as *const Note != keep => {
                 // a nota aberta no editor não é trocada debaixo do cursor
                 let c = &mut st.notes[i];
+                let chave = c.cofre.as_ref().and_then(|x| x.chave);
                 c.paras = n.paras;
+                c.cofre = n.cofre;
+                if let Some(k) = chave {
+                    c.abrir(k);
+                }
                 c.folder = n.folder;
                 c.prev_folder = n.prev_folder;
                 c.modified = n.modified;
@@ -346,13 +414,31 @@ pub fn add_attachment(path: &str) -> String {
 fn note_path(n: &Note) -> String {
     format!("{}\\{}.nota", data_dir(), n.id)
 }
+fn so_titulo(t: &str) -> Para {
+    let text: WStr = t.encode_utf16().collect();
+    Para { at: vec![0; text.len()], text, style: S_TITLE, ..Default::default() }
+}
 pub fn save_note(n: &mut Note) {
     if !n.dirty {
         return;
     }
-    let h = format!("pasta={}\nanterior={}\ncriada={}\nmodificada={}\napagada={}\nfixada={}\n---\n", n.folder, n.prev_folder, n.created, n.modified, n.deleted, n.pinned as i32);
+    let titulo = n.title();
+    let mut h = format!("pasta={}\nanterior={}\ncriada={}\nmodificada={}\napagada={}\nfixada={}\n", n.folder, n.prev_folder, n.created, n.modified, n.deleted, n.pinned as i32);
+    let corpo = match &mut n.cofre {
+        None => serialize(&n.paras),
+        Some(c) => {
+            if let Some(k) = c.chave {
+                // sem conseguir cifrar, não grava (nunca o texto aberto no disco)
+                let Some(d) = cofre::cifrar(&k, &serialize(&n.paras)) else { return };
+                c.dados = d;
+            }
+            h += &format!("trancada=1\nsal={}\ntitulo={titulo}\n", cofre::hex(&c.sal));
+            c.dados.clone()
+        }
+    };
+    h += "---\n";
     let p = note_path(n);
-    if write_file(&p, &(h + &serialize(&n.paras))) {
+    if write_file(&p, &(h + &corpo)) {
         n.dirty = false;
         n.disk_time = mtime(&p);
     }
@@ -791,6 +877,41 @@ mod testes {
         assert_eq!(m[1].result, "3.000");
         assert_eq!(m[2].result, "20");
         assert_eq!(m[3].result, "3,5");
+    }
+    #[test]
+    fn nota_bloqueada() {
+        let dir = std::env::temp_dir().join(format!("wacos-notas-cofre-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.to_string_lossy().into_owned();
+        assert!(!cofre::senha_definida(&dir));
+        let (sal, chave) = cofre::definir_senha(&dir, "maçã 123").unwrap();
+        assert!(cofre::conferir(&dir, "maça 123").is_none());
+        assert_eq!(cofre::conferir(&dir, "maçã 123"), Some((sal, chave)));
+
+        store().dir = dir.clone();
+        let mut n = Note { id: "a1".into(), folder: "notas".into(), ..Default::default() };
+        n.paras = vec![linha("Título"), linha("o segredo")];
+        assert!(n.bloquear(sal, chave));
+        n.fechar();
+        assert!(n.fechada() && !n.empty());
+        assert_eq!(n.paras.len(), 1);
+        let disco = std::fs::read_to_string(note_path(&n)).unwrap();
+        assert!(disco.contains("titulo=Título") && !disco.contains("segredo"), "{disco}");
+
+        let mut lida = read_note(&note_path(&n), "a1").unwrap();
+        assert!(lida.fechada());
+        assert_eq!(lida.title(), "Título");
+        assert!(!lida.abrir([7; 32]));
+        assert!(lida.abrir(chave));
+        assert_eq!(String::from_utf16_lossy(&lida.paras[1].text), "o segredo");
+        // fechada de novo e mexida (fixar), continua cifrada
+        lida.fechar();
+        lida.pinned = true;
+        lida.dirty = true;
+        save_note(&mut lida);
+        let mut outra = read_note(&note_path(&n), "a1").unwrap();
+        assert!(outra.pinned && outra.abrir(chave));
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn serializa() {

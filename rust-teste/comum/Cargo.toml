@@ -49,6 +49,8 @@ features = [
     "Media_Control",
     "Media_Ocr",
     "Media_Core",
+    "Media_MediaProperties",
+    "Media_Transcoding",
     "Media_Playback",
     "Media_SpeechRecognition",
     "Media_SpeechSynthesis",
