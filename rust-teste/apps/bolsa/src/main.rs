@@ -389,6 +389,14 @@ fn cor_de(v: f64) -> Cor {
     }
 }
 
+fn tracejado(r: RectF, y: f32, cor: Cor) {
+    let mut x = r.left;
+    while x < r.right {
+        line(pt(x, y), pt((x + 3.0).min(r.right), y), Cor { a: 0.7, ..cor }, 0.8);
+        x += 6.0;
+    }
+}
+
 /// o traçado dos pontos dentro de `r`; `base` entra na escala (a linha do fechamento anterior)
 fn curva(pontos: &[(i64, f64)], base: Option<f64>, r: RectF, cor: Cor, larg: f32, preencher: bool) -> Option<(f64, f64)> {
     if pontos.len() < 2 {
@@ -562,7 +570,7 @@ fn paint() {
 
     let nome_f = fmt_w(14.0, DWRITE_FONT_WEIGHT_BOLD);
     let sub_f = fmt(11.5);
-    let preco_f = fmt_wa(13.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    let preco_f = fmt_wa(13.5, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_TRAILING);
     let pct_f = fmt_wa(11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
     let topo = if a().achados.is_empty() { TOPO_LISTA } else { BARRA + 40.0 };
     if a().achados.is_empty() {
@@ -590,12 +598,19 @@ fn paint() {
                 if sel {
                     fill(r, if dark { rgb(255, 255, 255, 0.12) } else { rgb(0, 0, 0, 0.08) }, 8.0);
                 }
+                if !sel {
+                    fill(rf(r.left + 8.0, y + LINHA - 1.5, r.right - 8.0, y + LINHA - 1.0), fio, 0.0);
+                }
                 text(s, &nome_f, rf(r.left + 8.0, y + 8.0, r.left + 118.0, y + 28.0), tinta);
                 text(n, &sub_f, rf(r.left + 8.0, y + 29.0, r.left + 118.0, y + 47.0), cinza);
                 match a().cotacoes.get(&(s.clone(), 0)) {
                     Some(c) => {
                         let cor = cor_de(c.variacao());
-                        curva(&c.pontos, Some(c.anterior), rf(r.left + 122.0, y + 14.0, r.left + 180.0, y + 40.0), cor, 1.2, true);
+                        let g = rf(r.left + 122.0, y + 14.0, r.left + 180.0, y + 40.0);
+                        if let Some((min, max)) = curva(&c.pontos, Some(c.anterior), g, cor, 1.2, true) {
+                            // o fechamento anterior, tracejado
+                            tracejado(g, g.bottom - ((c.anterior - min) / (max - min)) as f32 * (g.bottom - g.top), cor);
+                        }
                         text(&numero(c.preco, virgula()), &preco_f, rf(r.right - 86.0, y + 8.0, r.right - 8.0, y + 28.0), tinta);
                         let pr = rf(r.right - 74.0, y + 30.0, r.right - 8.0, y + 47.0);
                         fill(pr, cor, 4.0);
@@ -639,7 +654,6 @@ fn paint() {
         text(&if q.is_empty() { tr("Buscar") } else { q.clone() }, &fmt(13.0), rf(cr.left + 30.0, cr.top, cr.right - 8.0, cr.bottom), if q.is_empty() { cinza } else { tinta });
     }
     a().hits.push((Alvo::Busca, cr));
-    text(&tr("Bolsa"), &fmt_w(13.0, DWRITE_FONT_WEIGHT_BOLD), rf(if bar() > 0.0 { 92.0 } else { 16.0 }, 0.0, LADO - 8.0, BARRA), tinta);
 
     // a direita rola: o que não cabe (as notícias) fica embaixo
     let (x0, x1) = (LADO + 28.0, sz.width - 28.0);
@@ -668,40 +682,42 @@ fn direita(x0: f32, x1: f32, altura: f32, dark: bool, tinta: Cor, cinza: Cor, fi
     let c = a().cotacoes.get(&(s.clone(), periodo)).cloned();
     let dia = a().cotacoes.get(&(s.clone(), 0)).cloned();
     let mut y = BARRA - 8.0 - a().scroll_dir;
-    text(&s, &fmt_w(24.0, DWRITE_FONT_WEIGHT_BOLD), rf(x0, y, x1, y + 34.0), tinta);
-    let sw = text_w(&fmt_w(24.0, DWRITE_FONT_WEIGHT_BOLD), &s);
+    let grande_f = fmt_w(26.0, DWRITE_FONT_WEIGHT_BOLD);
+    let sw = text_w(&grande_f, &s);
     let nome = dia.as_ref().or(c.as_ref()).map(|c| c.nome.clone()).unwrap_or_else(|| n.clone());
-    text(&nome, &fmt(14.0), rf(x0 + sw + 12.0, y + 4.0, x1, y + 34.0), cinza);
-    y += 36.0;
+    text(&s, &grande_f, rf(x0, y, x1, y + 36.0), tinta);
+    text(&nome, &fmt_w(15.0, DWRITE_FONT_WEIGHT_SEMI_BOLD), rf(x0 + sw + 12.0, y + 6.0, x1 - 170.0, y + 36.0), cinza);
     if let Some(d) = dia.as_ref().or(c.as_ref()) {
-        let p = numero(d.preco, virgula());
-        let pf = fmt_w(28.0, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        text(&p, &pf, rf(x0, y, x1, y + 36.0), tinta);
-        let pw = text_w(&pf, &p);
+        text(&format!("{} · {}", d.bolsa, d.moeda), &sub_f, rf(x0, y + 36.0, x1, y + 54.0), cinza);
+        let dir = fmt_wa(14.0, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        text(&numero(d.preco, virgula()), &dir, rf(x1 - 170.0, y + 4.0, x1, y + 24.0), tinta);
         if let Some(c) = &c {
             // no período escolhido: contra o começo dele
-            text(&format!("{} ({}%)", sinal(c.variacao(), casas(c.preco)), sinal(c.percentual(), 2)), &fmt_w(15.0, DWRITE_FONT_WEIGHT_SEMI_BOLD), rf(x0 + pw + 14.0, y + 4.0, x1, y + 36.0), cor_de(c.variacao()));
+            text(&format!("{} ({}%)", sinal(c.variacao(), casas(c.preco)), sinal(c.percentual(), 2)), &fmt_wa(12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_TRAILING), rf(x1 - 170.0, y + 24.0, x1, y + 44.0), cor_de(c.variacao()));
         }
-        y += 34.0;
-        text(&format!("{} · {}", d.bolsa, d.moeda), &sub_f, rf(x0, y, x1, y + 18.0), cinza);
-        y += 26.0;
-    } else {
-        y += 60.0;
     }
+    y += 62.0;
+    fill(rf(x0, y, x1, y + 0.5), fio, 0.0);
+    y += 10.0;
 
     let larg = ((x1 - x0) / PERIODOS.len() as f32).min(58.0);
-    let per_f = fmt_wa(12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
+    let per_f = fmt_wa(12.0, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
     for (i, (rotulo, ..)) in PERIODOS.iter().enumerate() {
         let r = rf(x0 + i as f32 * larg + 2.0, y, x0 + (i + 1) as f32 * larg - 2.0, y + 24.0);
         if i == periodo {
-            fill(r, if dark { rgb(255, 255, 255, 0.16) } else { rgb(0, 0, 0, 0.09) }, 6.0);
+            // a pílula branca com a sombra fina em volta
+            if !dark {
+                fill(rf(r.left - 1.0, r.top, r.right + 1.0, r.bottom + 2.0), rgb(0, 0, 0, 0.08), 8.0);
+                fill(rf(r.left - 0.5, r.top - 0.5, r.right + 0.5, r.bottom + 0.5), rgb(0, 0, 0, 0.08), 7.0);
+            }
+            fill(r, if dark { rgb(99, 99, 102, 1.0) } else { rgb(255, 255, 255, 1.0) }, 7.0);
         }
-        text(&tr(rotulo), &per_f, r, if i == periodo { tinta } else { cinza });
+        text(&tr(rotulo), &per_f, r, tinta);
         a().hits.push((Alvo::Periodo(i), r));
     }
     y += 34.0;
 
-    let g = rf(x0, y, x1 - 62.0, y + (altura - 330.0).max(190.0));
+    let g = rf(x0, y, x1, y + (altura - 350.0).max(180.0));
     a().grafico = g;
     match &c {
         Some(c) if c.pontos.len() >= 2 => {
@@ -709,11 +725,28 @@ fn direita(x0: f32, x1: f32, altura: f32, dark: bool, tinta: Cor, cinza: Cor, fi
             let base = (periodo == 0).then_some(c.anterior);
             if let Some((min, max)) = curva(&c.pontos, base, g, cor, 1.8, true) {
                 let eixo = fmt_wa(10.5, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                // a grade, com os números dentro do gráfico; inteiros quando há folga entre eles
+                let inteiros = max - min >= 6.0;
                 for k in 0..=3 {
                     let f = k as f32 / 3.0;
                     let yy = g.bottom - f * (g.bottom - g.top);
                     fill(rf(g.left, yy, g.right, yy + 0.5), fio, 0.0);
-                    text(&numero(min + (max - min) * f as f64, virgula()), &eixo, rf(g.right + 4.0, yy - 8.0, x1, yy + 8.0), cinza);
+                    let v = min + (max - min) * f as f64;
+                    let t_ = if inteiros { format!("{:.0}", v) } else { numero(v, virgula()) };
+                    text(&t_, &eixo, rf(g.right - 90.0, yy - 16.0, g.right - 2.0, yy - 1.0), cinza);
+                }
+                for k in 0..=4 {
+                    let xx = g.left + (g.right - g.left) * k as f32 / 4.0;
+                    fill(rf(xx - 0.25, g.top, xx + 0.25, g.bottom + 18.0), fio, 0.0);
+                }
+                let maior = c.volumes.iter().cloned().fold(0.0f64, f64::max);
+                if maior > 0.0 && c.volumes.len() > 1 {
+                    let passo = (g.right - g.left) / c.volumes.len() as f32;
+                    for (k, v) in c.volumes.iter().enumerate() {
+                        let h_ = (v / maior) as f32 * 20.0;
+                        let xx = g.left + k as f32 * passo;
+                        fill(rf(xx, g.bottom + 42.0 - h_, xx + (passo * 0.65).max(1.0), g.bottom + 42.0), rgb(142, 142, 147, 0.55), 0.0);
+                    }
                 }
                 if let Some(b) = base {
                     let yy = g.bottom - ((b - min) / (max - min)) as f32 * (g.bottom - g.top);
@@ -725,8 +758,10 @@ fn direita(x0: f32, x1: f32, altura: f32, dark: bool, tinta: Cor, cinza: Cor, fi
                 }
                 let n = c.pontos.len() - 1;
                 let p0 = fmt(10.5);
-                text(&quando(c.pontos[0].0, periodo), &p0, rf(g.left, g.bottom + 2.0, g.left + 150.0, g.bottom + 18.0), cinza);
-                text(&quando(c.pontos[n].0, periodo), &eixo, rf(g.right - 150.0, g.bottom + 2.0, g.right, g.bottom + 18.0), cinza);
+                for k in 0..4 {
+                    let xx = g.left + (g.right - g.left) * k as f32 / 4.0;
+                    text(&quando(c.pontos[n * k / 4].0, periodo), &p0, rf(xx + 4.0, g.bottom + 2.0, xx + (g.right - g.left) / 4.0, g.bottom + 18.0), cinza);
+                }
                 let indice = |x: f32| (((x - g.left) / (g.right - g.left) * n as f32).round().max(0.0) as usize).min(n);
                 let trecho = a().arrasto.zip(a().mira).map(|(x, y)| (indice(x.min(y)), indice(x.max(y)))).filter(|(i, j)| i < j);
                 if let Some((i, j)) = trecho {
@@ -774,32 +809,38 @@ fn direita(x0: f32, x1: f32, altura: f32, dark: bool, tinta: Cor, cinza: Cor, fi
     }
     a().hits.push((Alvo::Grafico, g));
 
-    let mut fim = g.bottom + 30.0;
+    let mut fim = g.bottom + 56.0;
     if let Some(d) = dia.as_ref() {
         let f = |v: Option<f64>| v.map(|v| numero(v, virgula())).unwrap_or_else(|| "—".into());
         let fu = a().fundamentos.get(&s).copied().unwrap_or_default();
         let gr = |v: Option<f64>| v.map(|v| grande(v, virgula())).unwrap_or_else(|| "—".into());
-        let mut nums = vec![
-            (tr("Abertura"), f(d.abertura)),
-            (tr("Máxima"), f(d.maxima)),
-            (tr("Mínima"), f(d.minima)),
-            (tr("Fech. Anterior"), f(Some(d.anterior))),
-            (tr("Volume"), gr(d.volume)),
-            (tr("Máx. 52 sem."), f(d.max_ano)),
-            (tr("Mín. 52 sem."), f(d.min_ano)),
+        let mut colunas = vec![
+            vec![(tr("Abertura"), f(d.abertura)), (tr("Máxima"), f(d.maxima)), (tr("Mínima"), f(d.minima))],
+            vec![(tr("Volume"), gr(d.volume))],
+            vec![(tr("Máx. 52 sem."), f(d.max_ano)), (tr("Mín. 52 sem."), f(d.min_ano)), (tr("Fech. Anterior"), f(Some(d.anterior)))],
         ];
-        // o Yahoo nem sempre manda estes três; sem nenhum, a linha some em vez de ficar só com traços
-        if fu.valor_mercado.is_some() || fu.pl.is_some() || fu.lpa.is_some() {
-            nums.extend([(tr("Valor de Mercado"), gr(fu.valor_mercado)), (tr("P/L"), f(fu.pl)), (tr("Lucro por Ação"), f(fu.lpa))]);
+        // o Yahoo nem sempre manda estes; sem eles as linhas somem em vez de ficar só com traços
+        if fu.pl.is_some() || fu.valor_mercado.is_some() {
+            colunas[1].extend([(tr("P/L"), f(fu.pl)), (tr("Valor de Mercado"), gr(fu.valor_mercado))]);
         }
-        let col = (x1 - x0) / 4.0;
-        for (i, (k, v)) in nums.iter().enumerate() {
-            let x = x0 + (i % 4) as f32 * col;
-            let y = fim + (i / 4) as f32 * 38.0;
-            text(k, &sub_f, rf(x, y, x + col - 8.0, y + 16.0), cinza);
-            text(v, &fmt_w(13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD), rf(x, y + 16.0, x + col - 8.0, y + 34.0), tinta);
+        if fu.lpa.is_some() {
+            colunas.push(vec![(tr("Lucro por Ação"), f(fu.lpa))]);
         }
-        fim += nums.len().div_ceil(4) as f32 * 38.0;
+        let col = (x1 - x0) / colunas.len() as f32;
+        let val_f = fmt_wa(12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        for (i, linhas) in colunas.iter().enumerate() {
+            let x = x0 + i as f32 * col;
+            if i > 0 {
+                fill(rf(x, fim + 2.0, x + 0.5, fim + 58.0), fio, 0.0);
+            }
+            let (e, d_) = (x + if i > 0 { 10.0 } else { 0.0 }, x + col - 10.0);
+            for (j, (k, v)) in linhas.iter().enumerate() {
+                let y = fim + j as f32 * 20.0;
+                text(k, &sub_f, rf(e, y, d_, y + 18.0), cinza);
+                text(v, &val_f, rf(e, y, d_, y + 18.0), tinta);
+            }
+        }
+        fim += 70.0;
     }
     let rodape = fmt_wa(10.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING);
     text(&tr("Dados do Yahoo Finance, com possível atraso"), &rodape, rf(x0, fim, x1, fim + 14.0), cinza);
@@ -1040,6 +1081,7 @@ fn main() {
     *A.get() = Some(App { grafico: rf(0.0, 0.0, 0.0, 0.0), ..Default::default() });
     carregar();
     set_bar_wanted(BARRA);
+    set_bar_sempre(); // o app Bolsa do Mac tem a barra unificada também no Sequoia
     let Some(h) = create_main("WacOSStocksJanela", &tr("Bolsa"), proc_, 960, 640) else { std::process::exit(1) };
     show(h, SW_SHOWNORMAL);
     atualizar();
