@@ -56,14 +56,11 @@ pub fn acrescentar(p: &mut Lista, files: &[String]) {
         }
     }
 }
-/// troca o item `i` com a de cima (d = -1) ou a de baixo (d = 1); devolve onde ela ficou
-pub fn mover(p: &mut Lista, i: usize, d: i32) -> usize {
-    let j = i as i32 + d;
-    if i >= p.files.len() || j < 0 || j as usize >= p.files.len() {
-        return i;
+/// troca de lugar os itens `i` e `j` (fora da lista: não faz nada)
+pub fn trocar(p: &mut Lista, i: usize, j: usize) {
+    if i < p.files.len() && j < p.files.len() {
+        p.files.swap(i, j);
     }
-    p.files.swap(i, j as usize);
-    j as usize
 }
 
 pub fn carregar(arquivo: &str) -> Vec<Lista> {
@@ -106,9 +103,9 @@ mod testes {
         let mut p = pl("P", &["C:\\a.mp3"]);
         acrescentar(&mut p, &["c:\\A.MP3".into(), "C:\\b.mp3".into(), "C:\\c.mp3".into()]);
         assert_eq!(p.files, ["C:\\a.mp3", "C:\\b.mp3", "C:\\c.mp3"]);
-        assert_eq!(mover(&mut p, 2, -1), 1);
-        assert_eq!(p.files[1], "C:\\c.mp3");
-        assert_eq!(mover(&mut p, 0, -1), 0);
-        assert_eq!(mover(&mut p, 2, 1), 2);
+        trocar(&mut p, 0, 2);
+        assert_eq!(p.files, ["C:\\c.mp3", "C:\\b.mp3", "C:\\a.mp3"]);
+        trocar(&mut p, 0, 3);
+        assert_eq!(p.files[0], "C:\\c.mp3");
     }
 }

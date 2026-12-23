@@ -66,6 +66,9 @@ struct App {
     /// capítulos de cada livro, para o progresso na biblioteca
     capitulos: std::collections::HashMap<String, usize>,
     lendo: Option<Leitura>,
+    /// a roda somada por cima das margens, e até quando ela fica quieta depois de virar a página
+    roda: f32,
+    roda_depois: Option<std::time::Instant>,
     web_pronta: bool,
     web_pedida: bool,
     importando: u32,
@@ -810,10 +813,19 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_MOUSEWHEEL => {
                 if a().lendo.is_some() {
-                    if wheel_delta(w_) < 0.0 {
-                        leitor::proxima();
-                    } else {
-                        leitor::anterior();
+                    // como no leitor.js: o touchpad de precisão manda muitas mensagens pequenas por gesto
+                    let agora = std::time::Instant::now();
+                    if a().roda_depois.is_none_or(|t| agora >= t) {
+                        a().roda += wheel_delta(w_);
+                        if a().roda.abs() >= 60.0 {
+                            if a().roda < 0.0 {
+                                leitor::proxima();
+                            } else {
+                                leitor::anterior();
+                            }
+                            a().roda = 0.0;
+                            a().roda_depois = Some(agora + std::time::Duration::from_millis(220));
+                        }
                     }
                 } else {
                     let max = (a().altura - (size().height - BARRA)).max(0.0);
@@ -904,6 +916,8 @@ fn main() {
         capas: Capas::default(),
         capitulos: Default::default(),
         lendo: None,
+        roda: 0.0,
+        roda_depois: None,
         web_pronta: false,
         web_pedida: false,
         importando: 0,

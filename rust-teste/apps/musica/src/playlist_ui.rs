@@ -189,15 +189,17 @@ fn tirar(k: usize) {
     invalidate();
 }
 fn mover(k: usize, d: i32) {
-    let Some(&pos) = a().row_pos.get(k) else { return };
+    // troca com a linha de cima ou de baixo na tela: entre elas pode haver músicas que não estão no disco agora
+    let outra = k as i32 + d;
+    let (Some(&pos), Some(&nova)) = (a().row_pos.get(k), usize::try_from(outra).ok().and_then(|o| a().row_pos.get(o))) else { return };
     let j = a().pl;
     if a().view != 4 || j >= a().playlists.len() {
         return;
     }
-    pls::mover(&mut a().playlists[j], pos, d);
+    pls::trocar(&mut a().playlists[j], pos, nova);
     salvar();
     build_rows();
-    a().sel_row = (k as i32 + d).clamp(0, a().rows.len() as i32 - 1);
+    a().sel_row = outra;
     invalidate();
 }
 
