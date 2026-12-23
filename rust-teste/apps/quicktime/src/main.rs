@@ -2,6 +2,12 @@
 //! (janela em camadas). Teste: --foto-barra saida.png desenha só a barra de controles fora da tela (nada abre).
 #![windows_subsystem = "windows"]
 
+mod aparar;
+#[path = "../../photobooth/src/camera.rs"]
+#[allow(dead_code)] // o Photo Booth usa a lista de câmeras e a parte que aqui não precisa
+mod camera;
+mod gravacao;
+
 use std::ffi::c_void;
 
 use comum::app2d::{self, *};
@@ -26,6 +32,8 @@ use comum::windows::Win32::UI::WindowsAndMessaging::*;
 use comum::*;
 
 const WM_MFEVENT: u32 = WM_APP + 5;
+/// o recorte terminou de ser gravado (WPARAM = deu certo, LPARAM = Box<String> com o destino)
+const WM_APARADO: u32 = WM_APP + 10;
 const BAR_W: f32 = 520.0;
 const BAR_H: f32 = 76.0;
 const GG_TOP: f32 = 32.0;
@@ -53,6 +61,8 @@ struct St {
     tf: std::collections::HashMap<&'static str, IDWriteTextFormat>,
     last_l: isize,
     cursor_t: u32,
+    /// Editar > Aparar aberto
+    corte: Option<aparar::Corte>,
 }
 static A: Global<Option<St>> = Global::new(None);
 fn a() -> &'static mut St {
@@ -119,7 +129,12 @@ fn toggle() {
         if playing() {
             let _ = m.Pause();
         } else {
-            if a().ended {
+            if let Some(c) = &a().corte {
+                // aparando: tocar toca só o trecho escolhido
+                if pos() < c.ini || pos() >= c.fim - 0.05 || a().ended {
+                    seek(c.ini);
+                }
+            } else if a().ended {
                 seek(0.0);
             }
             let _ = m.Play();
@@ -196,8 +211,10 @@ fn paint_bar() {
         let mut org = POINT::default();
         let _ = ClientToScreen(wnd(), &mut org);
         let gg = comum::tema::vidro();
-        let w_ = ((if gg { barravideo::LARGURA } else { BAR_W }).min(cr.right as f32 / s - 40.0) * s).round() as i32;
-        let h = ((if gg { barravideo::ALTURA } else { BAR_H }) * s).round() as i32;
+        let aparando = a().corte.is_some();
+        let (largura, altura) = if aparando { (aparar::LARGURA, aparar::ALTURA) } else if gg { (barravideo::LARGURA, barravideo::ALTURA) } else { (BAR_W, BAR_H) };
+        let w_ = (largura.min(cr.right as f32 / s - 40.0) * s).round() as i32;
+        let h = (altura * s).round() as i32;
         if w_ < 200 {
             let _ = ShowWindow(a().bar, SW_HIDE);
             return;
@@ -209,6 +226,11 @@ fn paint_bar() {
         let (video, full) = (a().video, a().full);
         let mut hits = Vec::new();
         layered(a().bar, x, y, w_, h, s, |rt2, b, ww, hh| {
+            if let Some(c) = &a().corte {
+                let tempo = format!("{} – {}", hms(c.ini), hms(c.fim));
+                hits = aparar::desenha(rt2, b, ww, hh, c, p, l, &tempo, tf("botao"));
+                return;
+            }
             if gg {
                 barravideo::fundo_borrado(rt2, video, RECT { left: x, top: y, right: x + w_, bottom: y + h }, s, rf(0.0, 0.0, ww, hh), 22.0, 18.0);
                 hits = barravideo::desenha(rt2, b, ww, hh, vol, play, p, l, tf("timel"), tf("timer"));
@@ -347,7 +369,7 @@ fn barra_passo() -> bool {
 }
 fn show_bar(on: bool) {
     let b = a().bar;
-    if b.0.is_null() {
+    if b.0.is_null() || (!on && a().corte.is_some()) {
         return;
     }
     if barra_liquida() {
@@ -391,8 +413,127 @@ fn scrub_to(x: f32) {
         seek(f as f64 * len());
     }
 }
+fn hit_r(id: i32) -> Option<RectF> {
+    a().hits.iter().find(|h| h.id == id).map(|h| h.r)
+}
+
+// ------------------------------------------------------------------ aparar
+
+fn comecar_corte() {
+    if !a().ready || a().corte.is_some() || len() <= 0.0 {
+        return;
+    }
+    if let Some(m) = &a().mp {
+        unsafe {
+            let _ = m.Pause();
+        }
+    }
+    a().corte = Some(aparar::Corte::novo(len()));
+    poke();
+    paint_bar();
+}
+fn cancelar_corte() {
+    if a().corte.as_ref().is_some_and(|c| c.salvando) {
+        return;
+    }
+    a().corte = None;
+    poke();
+    paint_bar();
+}
+/// arrasta uma alça (ou a posição, no meio do trilho) até o x da barra
+fn arrastar_corte(x: f32) {
+    let (Some(trilho), total) = (hit_r(aparar::TRILHO), len()) else { return };
+    let t = aparar::instante(x, &trilho, total);
+    let Some(c) = &mut a().corte else { return };
+    let alca = c.arrasta;
+    c.mover(alca, t, total);
+    let ver = match alca {
+        aparar::INI => c.ini,
+        aparar::FIM => c.fim,
+        _ => t.clamp(c.ini, c.fim),
+    };
+    seek(ver);
+}
+/// pergunta onde salvar e grava o trecho numa thread
+fn salvar_corte() {
+    let total = len();
+    let Some(c) = &a().corte else { return };
+    if c.salvando || !c.mudou(total) {
+        return;
+    }
+    let (ini, fim) = (c.ini, c.fim);
+    let origem = a().path.clone();
+    let audio = a().no_video && !matches!(origem.rsplit('.').next().map(str::to_lowercase).as_deref(), Some("mp4" | "mov" | "m4v" | "mkv" | "avi" | "wmv" | "webm"));
+    if let Some(m) = &a().mp {
+        unsafe {
+            let _ = m.Pause();
+        }
+    }
+    let nome = aparar::nome_aparado(&origem, audio, &tr("aparado"));
+    let (tipo, ext) = if audio { (tr("Áudio"), "m4a") } else { (tr("Filmes"), "mp4") };
+    let filtro = format!("*.{ext}");
+    let Some(destino) = pick_file(true, &[(&tipo, &filtro)], Some(ext), Some(&nome)) else { return };
+    if let Some(c) = &mut a().corte {
+        c.salvando = true;
+    }
+    paint_bar();
+    let h = wnd().0 as usize;
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        // salvar por cima do original: grava ao lado e troca depois que o player o soltar
+        let por_cima = destino.eq_ignore_ascii_case(&origem);
+        let alvo = if por_cima { format!("{destino}.aparando.{ext}") } else { destino.clone() };
+        let ok = aparar::exportar(&origem, &alvo, ini, fim).is_ok();
+        let p = Box::into_raw(Box::new((destino, por_cima.then_some(alvo))));
+        if PostMessageW(HWND(h as *mut c_void), WM_APARADO, WPARAM(ok as usize), LPARAM(p as isize)).is_err() {
+            drop(Box::from_raw(p));
+        }
+    });
+}
+fn corte_salvo(ok: bool, destino: String, provisorio: Option<String>) {
+    let mut ok = ok;
+    if let (true, Some(p)) = (ok, &provisorio) {
+        if let Some(m) = a().mp.take() {
+            unsafe {
+                let _ = m.Shutdown();
+            }
+        }
+        ok = std::fs::rename(p, &destino).is_ok();
+        if !ok {
+            let _ = std::fs::remove_file(p);
+            open(&destino); // o original continua lá
+        }
+    }
+    if let Some(c) = &mut a().corte {
+        c.salvando = false;
+    }
+    if ok {
+        open(&destino);
+    } else {
+        paint_bar();
+        message_box(&tr("Não foi possível aparar este arquivo."), "QuickTime Player", MB_OK | MB_ICONERROR);
+    }
+}
+fn novo_video() {
+    shell_open(&exe_dir().join("WacOSQuickTime.exe").to_string_lossy(), Some("--gravar-video"));
+}
+fn novo_audio() {
+    shell_open(&exe_dir().join("WacOSQuickTime.exe").to_string_lossy(), Some("--gravar-audio"));
+}
+
 fn bar_action(id: i32, x: f32) {
     match id {
+        aparar::INI | aparar::FIM | aparar::TRILHO => {
+            if let Some(c) = &mut a().corte {
+                c.arrasta = id;
+            }
+            unsafe {
+                SetCapture(a().bar);
+            }
+            arrastar_corte(x);
+        }
+        aparar::OK => salvar_corte(),
+        aparar::CANCELAR => cancelar_corte(),
         barravideo::VOL => {
             if let Some(h) = a().hits.iter().find(|h| h.id == barravideo::VOL).copied() {
                 set_vol(if comum::tema::vidro() { barravideo::volume_em(&h.r, x) } else { (x - h.r.left - 4.0) / (h.r.right - h.r.left - 8.0) });
@@ -423,6 +564,9 @@ extern "system" fn bar_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 if a().scrubbing {
                     scrub_to(get_x_lparam(l) as f32 / s);
                     paint_bar();
+                } else if a().corte.as_ref().is_some_and(|c| c.arrasta != 0) {
+                    arrastar_corte(get_x_lparam(l) as f32 / s);
+                    paint_bar();
                 }
                 LRESULT(0)
             }
@@ -436,6 +580,9 @@ extern "system" fn bar_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_LBUTTONUP => {
                 if a().scrubbing {
                     a().scrubbing = false;
+                    let _ = ReleaseCapture();
+                } else if let Some(c) = a().corte.as_mut().filter(|c| c.arrasta != 0) {
+                    c.arrasta = 0;
                     let _ = ReleaseCapture();
                 }
                 LRESULT(0)
@@ -483,6 +630,7 @@ fn open(path: &str) {
         a().path = path.to_string();
         a().ready = false;
         a().ended = false;
+        a().corte = None;
         let nome = wz(path.rsplit(['\\', '/']).next().unwrap_or(path));
         let _ = SetWindowTextW(wnd(), pc(&nome));
         if a().cb.is_none() {
@@ -668,6 +816,13 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
             }
             WM_TIMER => {
+                if let Some(c) = &a().corte {
+                    if playing() && pos() >= c.fim {
+                        if let Some(m) = &a().mp {
+                            let _ = m.Pause();
+                        }
+                    }
+                }
                 if !a().top.0.is_null() && (IsWindowVisible(a().top).as_bool() || unified()) {
                     paint_top();
                 }
@@ -677,7 +832,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     let mut br_ = RECT::default();
                     let _ = GetWindowRect(a().bar, &mut br_);
                     let over = PtInRect(&br_, p).as_bool();
-                    if playing() && !over && !a().scrubbing && tick().wrapping_sub(a().last_move) > 2500 {
+                    if playing() && !over && !a().scrubbing && a().corte.is_none() && tick().wrapping_sub(a().last_move) > 2500 {
                         show_bar(false);
                     } else {
                         paint_bar();
@@ -706,7 +861,16 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_KEYDOWN => {
                 let ctrl = key_down(VK_CONTROL.0);
                 let k = w_.0 as u16;
-                if k == VK_SPACE.0 || k == 'K' as u16 {
+                let (alt, shift) = (key_down(VK_MENU.0), key_down(VK_SHIFT.0));
+                if a().corte.is_some() && (k == VK_ESCAPE.0 || k == VK_RETURN.0) {
+                    if k == VK_RETURN.0 {
+                        salvar_corte();
+                    } else {
+                        cancelar_corte();
+                    }
+                } else if ctrl && k == 'T' as u16 {
+                    comecar_corte();
+                } else if k == VK_SPACE.0 || k == 'K' as u16 {
                     toggle();
                 } else if k == VK_LEFT.0 {
                     seek(pos() - 5.0);
@@ -724,15 +888,34 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     set_full(!a().full);
                 } else if k == VK_ESCAPE.0 && a().full {
                     set_full(false);
+                } else if ctrl && alt && k == 'N' as u16 {
+                    if shift {
+                        novo_audio();
+                    } else {
+                        novo_video();
+                    }
                 } else if ctrl && k == 'O' as u16 {
                     open_dialog();
                 } else if ctrl && k == 'W' as u16 {
-                    let _ = DestroyWindow(h);
+                    let _ = SendMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
                 } else if k == VK_HOME.0 {
                     seek(0.0);
                 }
                 poke();
             }
+            WM_SYSKEYDOWN if w_.0 == 'N' as usize && key_down(VK_CONTROL.0) => {
+                if key_down(VK_SHIFT.0) {
+                    novo_audio();
+                } else {
+                    novo_video();
+                }
+            }
+            WM_APARADO => {
+                let (destino, provisorio) = *Box::from_raw(l.0 as *mut (String, Option<String>));
+                corte_salvo(w_.0 != 0, destino, provisorio);
+            }
+            // fechar no meio da gravação do trecho deixaria um arquivo pela metade
+            WM_CLOSE if a().corte.as_ref().is_some_and(|c| c.salvando) => {}
             WM_DROPFILES => {
                 let hd = HDROP(w_.0 as *mut c_void);
                 let mut p = [0u16; 1040];
@@ -807,6 +990,7 @@ fn main() {
         ("timel", f(13.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, None)),
         ("timer", f(13.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, None)),
         ("top", f(13.0, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, None)),
+        ("botao", fmt_full(13.0, DWRITE_FONT_WEIGHT_MEDIUM, C, false, None)),
     ] {
         t.insert(k, v);
     }
@@ -814,6 +998,15 @@ fn main() {
     if let Some(p) = arg_valor("--foto-barra").or_else(|| arg_valor("--foto")) {
         let r = foto_barra(&p);
         println!("foto da barra: {p} {r:?}");
+        return;
+    }
+    let gravar_video = std::env::args().any(|x| x == "--gravar-video");
+    if gravar_video || std::env::args().any(|x| x == "--gravar-audio") {
+        unsafe {
+            let _ = MFStartup(MF_VERSION, 0);
+            gravacao::rodar(gravar_video);
+            let _ = MFShutdown();
+        }
         return;
     }
     unsafe {
