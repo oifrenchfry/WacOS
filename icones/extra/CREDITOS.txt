@@ -15,3 +15,5 @@ Claude	Claude
 Cubase 15	Cubase - Neumorphic 1		
 Sononym	Sononym		
 Topaz Video	Topaz Video		
+Pages	desenho do WacOS (original)		
+Numbers	desenho do WacOS (original)		

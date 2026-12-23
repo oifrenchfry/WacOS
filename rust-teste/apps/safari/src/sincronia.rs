@@ -309,29 +309,24 @@ pub fn juntar(l: &Lidos, avisar: bool) {
     // senhas: pelo id (ou site e usuário); fica a mudança mais nova; as apagadas aqui não voltam
     if !l.senhas.is_empty() {
         let apagadas = dados::senhas_apagadas();
-        let mut v = senhas::todas();
-        let mut mudou = false;
-        for s in &l.senhas {
-            if apagadas.contains(&s.id) {
-                continue;
-            }
-            match v.iter_mut().find(|x| x.id == s.id || (x.site == s.site && x.usuario == s.usuario)) {
-                Some(x) if s.mudado > x.mudado => {
-                    x.senha = s.senha.clone();
-                    x.mudado = s.mudado;
-                    mudou = true;
+        senhas::alterar(|v| {
+            for s in &l.senhas {
+                if apagadas.contains(&s.id) {
+                    continue;
                 }
-                Some(_) => {}
-                None => {
-                    v.push(s.clone());
-                    mudou = true;
-                    n += 1;
+                match v.iter_mut().find(|x| x.id == s.id || (x.site == s.site && x.usuario == s.usuario)) {
+                    Some(x) if s.mudado > x.mudado => {
+                        x.senha = s.senha.clone();
+                        x.mudado = s.mudado;
+                    }
+                    Some(_) => {}
+                    None => {
+                        v.push(s.clone());
+                        n += 1;
+                    }
                 }
             }
-        }
-        if mudou {
-            senhas::gravar(&v);
-        }
+        });
     }
     *ABAS_REMOTAS.get() = l.abas.clone();
     gravar_este_pc();

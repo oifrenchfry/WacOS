@@ -516,7 +516,7 @@ struct AppInfo {
     name: &'static str,
     on: bool,
 }
-const APP_LIST: [(&str, &str); 30] = [
+const APP_LIST: [(&str, &str); 35] = [
     ("WacOSFinder", "Finder"),
     ("WacOSSettings", "System Settings"),
     ("WacOSActivityMonitor", "Activity Monitor"),
@@ -547,6 +547,11 @@ const APP_LIST: [(&str, &str); 30] = [
     ("WacOSChess", "Chess"),
     ("WacOSVoiceMemos", "Voice Memos"),
     ("WacOSStocks", "Stocks"),
+    ("WacOSMail", "Mail"),
+    ("WacOSPasswords", "Passwords"),
+    ("WacOSPages", "Pages"),
+    ("WacOSNumbers", "Numbers"),
+    ("WacOSKeynote", "Keynote"),
 ];
 fn app_required(mode: Mode, exe: &str) -> bool {
     mode == Mode::Full && exe.eq_ignore_ascii_case("WacOSSettings")
@@ -595,10 +600,11 @@ fn is_excluded_bin_path(path: &str, excluded: &[String]) -> bool {
     let name = leaf(path).to_lowercase();
     excluded.iter().any(|e| e == &name)
 }
-const OUR_PROCS: [&str; 31] = [
+const OUR_PROCS: [&str; 36] = [
     "WacOSFinder.exe", "WacOSSettings.exe", "WacOSActivityMonitor.exe", "WacOSTerminal.exe", "WacOSCalculator.exe", "WacOSNotes.exe", "WacOSScreenshot.exe", "WacOSWindow32Host.exe", "WacOSPreview.exe", "WacOSArchiveUtility.exe", "WacOSReminders.exe", "WacOSCalendar.exe", "WacOSTextEdit.exe", "WacOSClock.exe",
     "WacOSWeather.exe", "WacOSMaps.exe", "WacOSAppStore.exe", "WacOSSafari.exe", "WacOSContacts.exe", "WacOSPhotos.exe", "WacOSPhotoBooth.exe", "WacOSTimeMachine.exe", "WacOSMusic.exe", "WacOSQuickTime.exe", "WacOSForceQuit.exe",
     "WacOSStickies.exe", "WacOSDictionary.exe", "WacOSFontBook.exe", "WacOSChess.exe", "WacOSVoiceMemos.exe", "WacOSStocks.exe",
+    "WacOSMail.exe", "WacOSPasswords.exe", "WacOSPages.exe", "WacOSNumbers.exe", "WacOSKeynote.exe",
 ];
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
