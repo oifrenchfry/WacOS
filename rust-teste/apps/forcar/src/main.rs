@@ -101,7 +101,7 @@ fn is_ours(exe: &str) -> bool {
 fn our_name(exe: &str) -> String {
     OURS.iter().find(|t| t.0 == exe).map(|t| tr_pick(t.1, t.2)).unwrap_or_default()
 }
-const OURS: [(&str, &str, &str); 22] = [
+const OURS: [(&str, &str, &str); 27] = [
         ("wacosfinder.exe", "Finder", "Finder"),
         ("wacossettings.exe", "Ajustes do Sistema", "System Settings"),
         ("wacosactivitymonitor.exe", "Monitor de Atividade", "Activity Monitor"),
@@ -124,6 +124,11 @@ const OURS: [(&str, &str, &str); 22] = [
         ("wacostimemachine.exe", "Time Machine", "Time Machine"),
         ("wacosmusic.exe", "Música", "Music"),
         ("wacosquicktime.exe", "QuickTime Player", "QuickTime Player"),
+        ("wacosmail.exe", "Mail", "Mail"),
+        ("wacospages.exe", "Pages", "Pages"),
+        ("wacosnumbers.exe", "Numbers", "Numbers"),
+        ("wacoskeynote.exe", "Keynote", "Keynote"),
+        ("wacospasswords.exe", "Senhas", "Passwords"),
     ];
 /// File description name per executable path. Reading version resources hits
 /// the disk, so each path is read once per run instead of on every refresh.

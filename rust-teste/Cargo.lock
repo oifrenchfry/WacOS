@@ -1246,6 +1246,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wacos-cofre"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "wacos-comum",
+]
+
+[[package]]
 name = "wacos-comum"
 version = "0.1.0"
 dependencies = [
@@ -1304,6 +1312,14 @@ name = "wacos-gancho"
 version = "0.1.0"
 dependencies = [
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "wacos-icloud"
+version = "0.1.0"
+dependencies = [
+ "wacos-comum",
+ "webview2-com",
 ]
 
 [[package]]
@@ -1395,9 +1411,18 @@ dependencies = [
  "qrcodegen",
  "rusqlite",
  "serde_json",
+ "wacos-cofre",
  "wacos-comum",
  "webview2-com",
  "zip",
+]
+
+[[package]]
+name = "wacos-senhas"
+version = "0.1.0"
+dependencies = [
+ "wacos-cofre",
+ "wacos-comum",
 ]
 
 [[package]]
