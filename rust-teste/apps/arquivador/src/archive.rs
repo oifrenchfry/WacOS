@@ -1342,7 +1342,11 @@ mod tests {
                 .map(|t| &t.1)
                 .find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name)))
         };
-        let (seven, unrar, rar) = (program("7z.exe"), program("UnRAR.exe"), program("Rar.exe"));
+        let (seven, unrar) = (program("7z.exe"), program("UnRAR.exe"));
+        // o Rar.exe (só para criar os arquivos do teste) fica ao lado: rar_tools guarda um programa de cada tipo
+        let rar = unrar
+            .map(|p| p.with_file_name("Rar.exe"))
+            .filter(|p| p.is_file());
         // no CI os programas têm de estar lá: sem isto o teste passaria sem testar nada
         if std::env::var_os("WACOS_TEST_TOOLS").is_some() {
             assert!(seven.is_some(), "7z.exe not found");
@@ -1371,7 +1375,7 @@ mod tests {
             cases.push((RarKind::Seven, seven, make(seven, &["a", "-psecret 1"], "d.7z")?));
             cases.push((RarKind::Seven, seven, make(seven, &["a", "-psecret 1", "-mhe=on"], "h.7z")?));
         }
-        if let (Some(rar), Some(unrar)) = (rar, unrar) {
+        if let (Some(rar), Some(unrar)) = (rar.as_ref(), unrar) {
             cases.push((RarKind::Rar, unrar, make(rar, &["a", "-idq", "-psecret 1"], "d.rar")?));
             cases.push((RarKind::Rar, unrar, make(rar, &["a", "-idq", "-hpsecret 1"], "h.rar")?));
         }
