@@ -1554,3 +1554,4 @@
 { L"Onde usar", L"Where to use" },
 { L"Como no macOS", L"Like macOS" },
 { L"Em tudo", L"Everywhere" },
+{ L"Este papel de parede abre um programa. Programas podem fazer qualquer coisa no seu PC. Abrir mesmo assim?", L"This wallpaper opens a program. Programs can do anything on your PC. Open it anyway?" },
