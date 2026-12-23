@@ -1841,7 +1841,7 @@
 { L"ABCDEFGHIJKLM NOPQRSTUVWXYZ\nabcdefghijklm nopqrstuvwxyz\n0123456789 !?&@#$%", L"ABCDEFGHIJKLM NOPQRSTUVWXYZ\nabcdefghijklm nopqrstuvwxyz\n0123456789 !?&@#$%" },
 { L"Abertura", L"Open" },
 { L"Adversário", L"Opponent" },
-{ L"Algum arquivo da fonte está em uso. Feche os apps que a usam e tente de novo.", L"One of the font’s files is in use. Close the apps that use it and try again." },
+{ L"Não foi possível remover a fonte.", L"Couldn’t remove the font." },
 { L"Apagar Nota\tCtrl+W", L"Delete Note\tCtrl+W" },
 { L"Apagar \"%ls\"? O arquivo vai para a Lixeira.", L"Delete \"%ls\"? The file moves to the Recycle Bin." },
 { L"Apagar esta nota? O texto vai para a Lixeira.", L"Delete this note? Its text moves to the Recycle Bin." },

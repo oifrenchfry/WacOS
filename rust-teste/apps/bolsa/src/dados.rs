@@ -88,9 +88,22 @@ pub fn simbolo_ok(s: &str) -> bool {
     !s.is_empty() && s.len() <= 20 && s.chars().all(|c| c.is_ascii_alphanumeric() || "^.-=".contains(c))
 }
 
-/// 1234567.891 -> "1,234,567.89" (ou com os separadores trocados); menos de 1 ganha 4 casas
+/// 4 casas para o que vale menos de 1 (moedas, ações de centavos), 2 para o resto
+pub fn casas(preco: f64) -> usize {
+    if preco != 0.0 && preco.abs() < 1.0 {
+        4
+    } else {
+        2
+    }
+}
+
+/// um preço: 1234567.891 -> "1,234,567.89" (ou com os separadores trocados)
 pub fn numero(v: f64, virgula_decimal: bool) -> String {
-    let casas = if v != 0.0 && v.abs() < 1.0 { 4 } else { 2 };
+    com_casas(v, casas(v), virgula_decimal)
+}
+
+/// a variação usa as casas do preço e o percentual, sempre 2
+pub fn com_casas(v: f64, casas: usize, virgula_decimal: bool) -> String {
     let t = format!("{:.*}", casas, v.abs());
     let (inteiro, fracao) = t.split_once('.').unwrap_or((&t, ""));
     let (milhar, decimal) = if virgula_decimal { ('.', ',') } else { (',', '.') };
@@ -145,6 +158,8 @@ mod testes {
         assert_eq!(numero(-1234.5, true), "-1.234,50");
         assert_eq!(numero(0.12346, false), "0.1235");
         assert_eq!(numero(-0.00001, false), "0.0000");
+        assert_eq!(com_casas(-0.47, casas(341.54), false), "-0.47");
+        assert_eq!(com_casas(0.4168, 2, false), "0.42");
         assert_eq!(grande(48_213_000.0, false), "48.21M");
     }
 }

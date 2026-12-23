@@ -159,7 +159,7 @@ fn remover_aberta() {
     let ok = catalogo::remover(&f);
     recarregar();
     if !ok {
-        message_box(&tr("Algum arquivo da fonte está em uso. Feche os apps que a usam e tente de novo."), &tr("Catálogo de Fontes"), MB_OK | MB_ICONWARNING);
+        message_box(&tr("Não foi possível remover a fonte."), &tr("Catálogo de Fontes"), MB_OK | MB_ICONWARNING);
     }
 }
 
@@ -527,6 +527,7 @@ fn main() {
     if !app2d::init() {
         std::process::exit(1);
     }
+    catalogo::apagar_pendentes();
     *A.get() = Some(App {
         familias: catalogo::familias(),
         favoritas: read_lines(&data_path("fontes-favoritas.txt")).into_iter().filter(|l| !l.is_empty()).collect(),

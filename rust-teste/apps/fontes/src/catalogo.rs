@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
-use comum::app2d::dw;
+use comum::app2d::{dw, read_lines, write_lines};
 use comum::windows::core::*;
 use comum::windows::Win32::Foundation::*;
 use comum::windows::Win32::Graphics::DirectWrite::*;
@@ -228,30 +228,54 @@ fn valores_de(arquivo: &str) -> Vec<Vec<u16>> {
     out
 }
 
-/// tira do registro e manda os arquivos (só os da pasta do usuário) para a Lixeira
+/// arquivos de fontes já removidas que ainda estavam em uso
+const PENDENTES: &str = "fontes-a-apagar.txt";
+
+fn para_lixeira(arquivo: &str) -> bool {
+    let mut de: Vec<u16> = w(arquivo);
+    de.extend([0, 0]);
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(de.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        ..Default::default()
+    };
+    unsafe { SHFileOperationW(&mut op) == 0 && !Path::new(arquivo).exists() }
+}
+
+/// chamada ao abrir, antes de ler as fontes: termina as remoções que ficaram pela metade. Uma fonte
+/// instalada de novo (voltou ao registro) sai da lista sem ser apagada
+pub fn apagar_pendentes() {
+    let lista = data_path(PENDENTES);
+    let antes: Vec<String> = read_lines(&lista).into_iter().filter(|p| !p.is_empty()).collect();
+    if antes.is_empty() {
+        return;
+    }
+    let ficam: Vec<String> = antes.into_iter().filter(|p| do_usuario(p) && Path::new(p).exists() && valores_de(p).is_empty() && !para_lixeira(p)).collect();
+    write_lines(&lista, &ficam);
+}
+
+/// tira do registro e manda os arquivos (só os da pasta do usuário) para a Lixeira. O DirectWrite deste
+/// processo costuma segurar o arquivo aberto; aí ele vai na próxima vez que o app abrir. false: não saiu do registro
 pub fn remover(f: &Familia) -> bool {
     let mut arquivos: Vec<String> = f.faces.iter().map(|x| x.arquivo.clone()).filter(|p| do_usuario(p)).collect();
     arquivos.sort();
     arquivos.dedup();
     let mut ok = !arquivos.is_empty();
+    let mut pendentes: Vec<String> = read_lines(&data_path(PENDENTES)).into_iter().filter(|p| !p.is_empty()).collect();
     for p in arquivos {
         let caminho = wz(&p);
         unsafe {
             for v in valores_de(&p) {
-                let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, CHAVE, pc(&v));
+                ok &= RegDeleteKeyValueW(HKEY_CURRENT_USER, CHAVE, pc(&v)) == ERROR_SUCCESS;
             }
             let _ = RemoveFontResourceW(pc(&caminho));
-            let mut de: Vec<u16> = w(&p);
-            de.extend([0, 0]);
-            let mut op = SHFILEOPSTRUCTW {
-                wFunc: FO_DELETE,
-                pFrom: PCWSTR(de.as_ptr()),
-                fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
-                ..Default::default()
-            };
-            ok &= SHFileOperationW(&mut op) == 0 && !Path::new(&p).exists();
+        }
+        if !para_lixeira(&p) && !pendentes.contains(&p) {
+            pendentes.push(p);
         }
     }
+    write_lines(&data_path(PENDENTES), &pendentes);
     avisar_mudanca();
     ok
 }

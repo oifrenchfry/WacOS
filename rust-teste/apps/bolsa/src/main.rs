@@ -16,7 +16,7 @@ use comum::windows::Win32::Graphics::DirectWrite::*;
 use comum::windows::Win32::UI::Input::KeyboardAndMouse::*;
 use comum::windows::Win32::UI::WindowsAndMessaging::*;
 use comum::*;
-use dados::{grande, numero, Cotacao};
+use dados::{casas, com_casas, grande, numero, Cotacao};
 
 const BARRA: f32 = 52.0;
 const LADO: f32 = 290.0;
@@ -186,11 +186,12 @@ fn virgula() -> bool {
     !matches!(idioma::code().split(['-', '_']).next(), Some("en" | "ja" | "zh" | "ko" | "ar"))
 }
 
-fn sinal(v: f64) -> String {
+fn sinal(v: f64, casas: usize) -> String {
+    let t = com_casas(v, casas, virgula());
     if v > 0.0 {
-        format!("+{}", numero(v, virgula()))
+        format!("+{t}")
     } else {
-        numero(v, virgula())
+        t
     }
 }
 
@@ -349,7 +350,7 @@ fn paint() {
                         text(&numero(c.preco, virgula()), &preco_f, rf(r.right - 86.0, y + 8.0, r.right - 8.0, y + 28.0), tinta);
                         let pr = rf(r.right - 74.0, y + 30.0, r.right - 8.0, y + 47.0);
                         fill(pr, cor, 4.0);
-                        text(&format!("{}%", sinal(c.percentual())), &pct_f, pr, branco);
+                        text(&format!("{}%", sinal(c.percentual(), 2)), &pct_f, pr, branco);
                     }
                     None => text("—", &preco_f, rf(r.right - 86.0, y + 8.0, r.right - 8.0, y + 28.0), cinza),
                 }
@@ -408,7 +409,7 @@ fn paint() {
         let pw = text_w(&pf, &p);
         if let Some(c) = &c {
             // no período escolhido: contra o começo dele
-            text(&format!("{} ({}%)", sinal(c.variacao()), sinal(c.percentual())), &fmt_w(15.0, DWRITE_FONT_WEIGHT_SEMI_BOLD), rf(x0 + pw + 14.0, y + 4.0, x1, y + 36.0), cor_de(c.variacao()));
+            text(&format!("{} ({}%)", sinal(c.variacao(), casas(c.preco)), sinal(c.percentual(), 2)), &fmt_w(15.0, DWRITE_FONT_WEIGHT_SEMI_BOLD), rf(x0 + pw + 14.0, y + 4.0, x1, y + 36.0), cor_de(c.variacao()));
         }
         y += 34.0;
         text(&format!("{} · {}", d.bolsa, d.moeda), &sub_f, rf(x0, y, x1, y + 18.0), cinza);
