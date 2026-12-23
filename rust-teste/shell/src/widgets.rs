@@ -163,6 +163,8 @@ struct S {
     dark: bool,
     weather_photos: SkyPhotos,
     weather_animation: Option<(usize, Instant)>,
+    /// intervalo do TIMER_WEATHER_MOTION em uso (Sky::frame_ms)
+    weather_frame_ms: u32,
     windows_reduce_motion: bool,
     placing: bool,
     last_minute: i32,
@@ -2837,17 +2839,26 @@ unsafe fn sync_weather_animation(st: &mut S, foreground: Option<RECT>) {
     if st.timer.0.is_null() {
         return;
     }
-    let moving = !st.windows_reduce_motion && !anim::reduce_motion()
-        && WX.lock().unwrap().as_ref().is_some_and(|w| w.ok && Sky::from_code(w.code).moves(w.day));
-    let visible = if moving {
-        st.w.iter().position(|w| w.kind == Kind::Weather && w.on && IsWindowVisible(w.wnd).as_bool() && !covered(w.wnd, foreground))
-    } else {
+    let sky = if st.windows_reduce_motion || anim::reduce_motion() {
         None
+    } else {
+        WX.lock().unwrap().as_ref().filter(|w| w.ok).map(|w| (Sky::from_code(w.code), w.day)).filter(|(sky, day)| sky.moves(*day))
     };
+    let visible = sky.and_then(|(sky, _)| {
+        let i = st.w.iter().position(|w| w.kind == Kind::Weather && w.on && IsWindowVisible(w.wnd).as_bool() && !covered(w.wnd, foreground))?;
+        Some((i, sky.frame_ms()))
+    });
     match (st.weather_animation, visible) {
-        (None, Some(i)) => {
-            if SetTimer(st.timer, TIMER_WEATHER_MOTION, 40, None) != 0 {
+        (None, Some((i, ms))) => {
+            if SetTimer(st.timer, TIMER_WEATHER_MOTION, ms, None) != 0 {
                 st.weather_animation = Some((i, Instant::now()));
+                st.weather_frame_ms = ms;
+            }
+        }
+        // o tempo mudou (começou ou parou de chover): só o ritmo muda, o céu segue de onde estava
+        (Some(_), Some((_, ms))) if ms != st.weather_frame_ms => {
+            if SetTimer(st.timer, TIMER_WEATHER_MOTION, ms, None) != 0 {
+                st.weather_frame_ms = ms;
             }
         }
         (Some(_), None) => {
