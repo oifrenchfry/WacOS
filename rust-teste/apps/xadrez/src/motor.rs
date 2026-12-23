@@ -1,6 +1,9 @@
 //! Regras e jogo do computador. Sem Windows aqui (os testes rodam em qualquer lugar).
 //!
 //! Casas 0..64: a1 = 0, h1 = 7, a8 = 56. Peças: 1 peão, 2 cavalo, 3 bispo, 4 torre, 5 dama, 6 rei; brancas > 0.
+//! Variantes do Chess do macOS: Crazyhouse (a peça capturada volta para a mão de quem capturou), Suicida (capturar é
+//! obrigatório, o rei é uma peça qualquer, ganha quem fica sem lances) e Perdedores (capturar é obrigatório; ganha
+//! quem fica só com o rei ou leva mate).
 
 use std::time::{Duration, Instant};
 
@@ -17,6 +20,18 @@ const ROQUE_PR_CURTO: u8 = 4;
 const ROQUE_PR_LONGO: u8 = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Variante {
+    #[default]
+    Normal,
+    Crazyhouse,
+    Suicida,
+    Perdedores,
+}
+
+/// `de` a partir daqui é uma peça saindo da mão (Crazyhouse): MAO + peça
+pub const MAO: u8 = 64;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Lance {
     pub de: u8,
     pub para: u8,
@@ -25,11 +40,14 @@ pub struct Lance {
 }
 
 impl Lance {
-    /// "e2e4", "e7e8q"
+    /// "e2e4", "e7e8q", "n@f3"
     pub fn texto(&self) -> String {
+        if self.de >= MAO {
+            return format!("{}@{}", ['p', 'n', 'b', 'r', 'q'][(self.de - MAO - 1) as usize], casa(self.para));
+        }
         let mut s = casa(self.de) + &casa(self.para);
         if self.promo != 0 {
-            s.push(['n', 'b', 'r', 'q'][(self.promo - CAVALO) as usize]);
+            s.push(['n', 'b', 'r', 'q', 'k'][(self.promo - CAVALO) as usize]);
         }
         s
     }
@@ -48,6 +66,11 @@ pub struct Posicao {
     passante: Option<u8>,
     /// lances sem captura nem peão (regra dos 50)
     pub relogio: u16,
+    pub variante: Variante,
+    /// peças na mão [brancas, pretas][peça] (Crazyhouse)
+    pub mao: [[u8; 6]; 2],
+    /// casas com peça vinda de promoção: capturada, volta como peão
+    promovidas: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -58,6 +81,8 @@ pub enum Fim {
     Cinquenta,
     Repeticao,
     Material,
+    /// ganhou numa variante; venceram as brancas?
+    Vitoria(bool),
 }
 
 const SALTOS: [(i8, i8); 8] = [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)];
@@ -114,7 +139,24 @@ impl Posicao {
         let e = p.next()?.as_bytes();
         let passante = (e.len() == 2).then(|| (e[1] - b'1') * 8 + (e[0] - b'a'));
         let relogio = p.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-        Some(Posicao { casas, brancas, roques, passante, relogio })
+        Some(Posicao { casas, brancas, roques, passante, relogio, variante: Variante::Normal, mao: [[0; 6]; 2], promovidas: 0 })
+    }
+
+    pub fn de_variante(v: Variante) -> Posicao {
+        let mut p = Posicao::inicial();
+        p.variante = v;
+        if v == Variante::Suicida {
+            p.roques = 0;
+        }
+        p
+    }
+
+    fn captura_obrigatoria(&self) -> bool {
+        matches!(self.variante, Variante::Suicida | Variante::Perdedores)
+    }
+
+    pub fn captura(&self, m: Lance) -> bool {
+        m.de < MAO && (self.casas[m.para as usize] != 0 || (self.casas[m.de as usize].abs() == PEAO && m.de % 8 != m.para % 8))
     }
 
     fn lado(&self) -> i8 {
@@ -166,6 +208,9 @@ impl Posicao {
     }
 
     pub fn em_xeque(&self) -> bool {
+        if self.variante == Variante::Suicida {
+            return false;
+        }
         let l = self.lado();
         self.rei(l).is_some_and(|k| self.atacada(k, -l))
     }
@@ -206,6 +251,9 @@ impl Posicao {
                             for promo in [DAMA, CAVALO, TORRE, BISPO] {
                                 out.push(Lance { de, para, promo });
                             }
+                            if self.variante == Variante::Suicida {
+                                out.push(Lance { de, para, promo: REI });
+                            }
                         } else {
                             out.push(Lance { de, para, promo: 0 });
                         }
@@ -220,7 +268,7 @@ impl Posicao {
                             }
                         }
                     }
-                    if v == REI {
+                    if v == REI && self.variante != Variante::Suicida {
                         let base = if l > 0 { 0u8 } else { 56 };
                         let (curto, longo) = if l > 0 { (ROQUE_BR_CURTO, ROQUE_BR_LONGO) } else { (ROQUE_PR_CURTO, ROQUE_PR_LONGO) };
                         if de == base + 4 && !self.atacada(de, -l) {
@@ -263,8 +311,36 @@ impl Posicao {
     pub fn jogar(&self, m: Lance) -> Posicao {
         let mut p = *self;
         let l = self.lado();
+        let eu = if l > 0 { 0 } else { 1 };
+        if m.de >= MAO {
+            let t = (m.de - MAO) as usize;
+            p.casas[m.para as usize] = t as i8 * l;
+            p.mao[eu][t] = p.mao[eu][t].saturating_sub(1);
+            p.relogio = p.relogio.saturating_add(1);
+            p.passante = None;
+            p.brancas = !p.brancas;
+            return p;
+        }
         let (de, para) = (m.de as usize, m.para as usize);
         let peca = p.casas[de];
+        if self.variante == Variante::Crazyhouse && self.captura(m) {
+            let presa = if self.casas[para] == 0 {
+                PEAO
+            } else if self.promovidas & (1 << para) != 0 {
+                PEAO
+            } else {
+                self.casas[para].abs()
+            };
+            if presa != REI {
+                p.mao[eu][presa as usize] += 1;
+            }
+        }
+        // a marca de promovida anda junto com a peça
+        let era = p.promovidas & (1 << de) != 0;
+        p.promovidas &= !((1 << de) | (1 << para));
+        if era || m.promo != 0 {
+            p.promovidas |= 1 << para;
+        }
         let captura = p.casas[para] != 0;
         p.relogio = if captura || peca.abs() == PEAO { 0 } else { p.relogio.saturating_add(1) };
         p.casas[de] = 0;
@@ -299,11 +375,34 @@ impl Posicao {
         let mut v = Vec::with_capacity(48);
         self.pseudo(&mut v);
         let l = self.lado();
-        v.retain(|&m| {
-            let p = self.jogar(m);
-            p.rei(l).is_some_and(|k| !p.atacada(k, -l))
-        });
+        if self.variante == Variante::Crazyhouse {
+            let mao = self.mao[if l > 0 { 0 } else { 1 }];
+            for peca in PEAO..=DAMA {
+                if mao[peca as usize] == 0 {
+                    continue;
+                }
+                for para in 0..64u8 {
+                    if self.casas[para as usize] == 0 && !(peca == PEAO && (para < 8 || para >= 56)) {
+                        v.push(Lance { de: MAO + peca as u8, para, promo: 0 });
+                    }
+                }
+            }
+        }
+        if self.variante != Variante::Suicida {
+            v.retain(|&m| {
+                let p = self.jogar(m);
+                p.rei(l).is_some_and(|k| !p.atacada(k, -l))
+            });
+        }
+        if self.captura_obrigatoria() && v.iter().any(|&m| self.captura(m)) {
+            v.retain(|&m| self.captura(m));
+        }
         v
+    }
+
+    /// nas Perdedoras: esse lado ficou só com o rei
+    fn so_rei(&self, lado: i8) -> bool {
+        !self.casas.iter().any(|&v| v * lado > 0 && v.abs() != REI)
     }
 
     /// para a repetição: a posição sem o relógio
@@ -315,6 +414,9 @@ impl Posicao {
         }
         mix(self.brancas as u8);
         mix(self.roques);
+        for &n in self.mao.iter().flatten() {
+            mix(n);
+        }
         // a casa en passant só conta se dá mesmo para capturar
         let p = self.passante.filter(|&c| {
             let dl = if self.brancas { -1 } else { 1 };
@@ -339,10 +441,20 @@ impl Posicao {
 
     /// `historico`: as chaves das posições anteriores (sem a atual)
     pub fn fim(&self, historico: &[u64]) -> Option<Fim> {
+        if self.variante == Variante::Perdedores {
+            for (lado, brancas) in [(1, true), (-1, false)] {
+                if self.so_rei(lado) {
+                    return Some(Fim::Vitoria(brancas));
+                }
+            }
+        }
         if self.legais().is_empty() {
+            if self.captura_obrigatoria() {
+                return Some(Fim::Vitoria(self.brancas));
+            }
             return Some(if self.em_xeque() { Fim::Mate(!self.brancas) } else { Fim::Afogado });
         }
-        if self.sem_material() {
+        if self.variante == Variante::Normal && self.sem_material() {
             return Some(Fim::Material);
         }
         if self.relogio >= 100 {
@@ -354,9 +466,15 @@ impl Posicao {
 
     /// notação algébrica ("Nxf7+", "O-O", "e8=Q#")
     pub fn san(&self, m: Lance) -> String {
-        let peca = self.casas[m.de as usize].abs();
+        let peca = if m.de >= MAO { 0 } else { self.casas[m.de as usize].abs() };
         let mut s = String::new();
-        if peca == REI && (m.para as i32 - m.de as i32).abs() == 2 {
+        if m.de >= MAO {
+            if m.de - MAO > PEAO as u8 {
+                s.push(['N', 'B', 'R', 'Q'][(m.de - MAO) as usize - 2]);
+            }
+            s.push('@');
+            s += &casa(m.para);
+        } else if peca == REI && (m.para as i32 - m.de as i32).abs() == 2 {
             s += if m.para % 8 == 6 { "O-O" } else { "O-O-O" };
         } else {
             let captura = self.casas[m.para as usize] != 0 || (peca == PEAO && m.de % 8 != m.para % 8);
@@ -383,7 +501,7 @@ impl Posicao {
             s += &casa(m.para);
             if m.promo != 0 {
                 s.push('=');
-                s.push(['N', 'B', 'R', 'Q'][(m.promo - CAVALO) as usize]);
+                s.push(['N', 'B', 'R', 'Q', 'K'][(m.promo - CAVALO) as usize]);
             }
         }
         let p = self.jogar(m);
@@ -426,6 +544,11 @@ fn posicional(peca: i8, c: usize, final_: bool) -> i32 {
 
 /// do ponto de vista de quem joga
 fn avaliar(p: &Posicao) -> i32 {
+    if p.captura_obrigatoria() {
+        // quem tem menos (e menos valioso) está melhor
+        let s: i32 = p.casas.iter().map(|&v| v.signum() as i32 * if v.abs() == REI { if p.variante == Variante::Suicida { 250 } else { 0 } } else { VALOR[v.unsigned_abs() as usize] + 200 }).sum();
+        return if p.brancas { -s } else { s };
+    }
     let material: i32 = p.casas.iter().map(|v| if v.abs() == PEAO { 0 } else { VALOR[v.unsigned_abs() as usize] }).sum();
     let final_ = material <= 2600;
     let mut s = 0;
@@ -436,6 +559,9 @@ fn avaliar(p: &Posicao) -> i32 {
         let a = v.unsigned_abs() as usize;
         let espelho = if v > 0 { c } else { c ^ 56 };
         s += v.signum() as i32 * (VALOR[a] + posicional(a as i8, espelho, final_));
+    }
+    for (lado, mao) in [(1, p.mao[0]), (-1, p.mao[1])] {
+        s += lado * (1..6).map(|k| mao[k] as i32 * VALOR[k] * 11 / 10).sum::<i32>();
     }
     if p.brancas {
         s
@@ -455,7 +581,7 @@ impl Busca {
     fn ordenar(p: &Posicao, v: &mut [Lance]) {
         v.sort_by_key(|m| {
             let presa = VALOR[p.casas[m.para as usize].unsigned_abs() as usize];
-            let quem = VALOR[p.casas[m.de as usize].unsigned_abs() as usize];
+            let quem = if m.de < MAO { VALOR[p.casas[m.de as usize].unsigned_abs() as usize] } else { 0 };
             -(if presa > 0 { 10 * presa - quem / 10 } else { 0 } + VALOR[m.promo as usize])
         });
     }
@@ -471,11 +597,17 @@ impl Busca {
     /// só as capturas, para não parar no meio de uma troca
     fn quieta(&mut self, p: &Posicao, mut alfa: i32, beta: i32, fundo: u32) -> i32 {
         let parado = avaliar(p);
-        if parado >= beta || fundo == 0 || self.tempo() {
+        if fundo == 0 || self.tempo() {
             return parado;
         }
-        alfa = alfa.max(parado);
         let mut v = p.legais();
+        // com captura obrigatória não dá para "ficar parado" se há o que capturar
+        if !(p.captura_obrigatoria() && v.first().is_some_and(|&m| p.captura(m))) {
+            if parado >= beta {
+                return parado;
+            }
+            alfa = alfa.max(parado);
+        }
         v.retain(|m| p.casas[m.para as usize] != 0 || m.promo == DAMA);
         Self::ordenar(p, &mut v);
         for m in v {
@@ -496,9 +628,24 @@ impl Busca {
         if p.relogio >= 100 || self.caminho.contains(&k) {
             return 0;
         }
+        if p.variante == Variante::Perdedores {
+            let l = p.lado();
+            if p.so_rei(l) {
+                return MATE - ply;
+            }
+            if p.so_rei(-l) {
+                return -MATE + ply;
+            }
+        }
         let mut v = p.legais();
         if v.is_empty() {
-            return if p.em_xeque() { -MATE + ply } else { 0 };
+            return if p.captura_obrigatoria() {
+                MATE - ply
+            } else if p.em_xeque() {
+                -MATE + ply
+            } else {
+                0
+            };
         }
         if prof == 0 {
             return self.quieta(p, alfa, beta, 6);
@@ -576,6 +723,101 @@ pub fn pensar(p: &Posicao, historico: &[u64], nivel: Nivel, semente: u64) -> Opt
     Some(melhor)
 }
 
+// ---- PGN
+
+pub fn nome_da_variante(v: Variante) -> &'static str {
+    match v {
+        Variante::Normal => "Standard",
+        Variante::Crazyhouse => "Crazyhouse",
+        Variante::Suicida => "Suicide",
+        Variante::Perdedores => "Losers",
+    }
+}
+
+/// os lances em notação algébrica, numerados, com o resultado
+pub fn pgn(v: Variante, sans: &[String], fim: Option<Fim>) -> String {
+    let resultado = match fim {
+        Some(Fim::Mate(true) | Fim::Vitoria(true)) => "1-0",
+        Some(Fim::Mate(false) | Fim::Vitoria(false)) => "0-1",
+        Some(_) => "1/2-1/2",
+        None => "*",
+    };
+    let mut s = format!("[Event \"WacOS Chess\"]\n[Variant \"{}\"]\n[Result \"{resultado}\"]\n\n", nome_da_variante(v));
+    let mut linha = 0;
+    for (i, m) in sans.iter().enumerate() {
+        let parte = if i % 2 == 0 { format!("{}. {m} ", i / 2 + 1) } else { format!("{m} ") };
+        if linha + parte.len() > 79 {
+            s.push('\n');
+            linha = 0;
+        }
+        linha += parte.len();
+        s += &parte;
+    }
+    s += resultado;
+    s.push('\n');
+    s
+}
+
+/// (variante, lances). None: algum lance não vale
+pub fn ler_pgn(texto: &str) -> Option<(Variante, Vec<Lance>)> {
+    let mut variante = Variante::Normal;
+    let mut corpo = String::new();
+    for l in texto.trim_start_matches('\u{feff}').lines() {
+        let l = l.trim();
+        if let Some(r) = l.strip_prefix('[') {
+            // um arquivo com várias partidas: só a primeira
+            if !corpo.trim().is_empty() {
+                break;
+            }
+            if let Some(v) = r.strip_prefix("Variant \"").and_then(|x| x.split('"').next()) {
+                variante = match v.to_ascii_lowercase().as_str() {
+                    "standard" | "normal" => Variante::Normal,
+                    "crazyhouse" => Variante::Crazyhouse,
+                    "suicide" | "antichess" => Variante::Suicida,
+                    "losers" => Variante::Perdedores,
+                    _ => return None,
+                };
+            }
+            // uma posição de partida diferente não é suportada
+            if r.starts_with("FEN ") {
+                return None;
+            }
+        } else if !l.starts_with('%') {
+            corpo += l.split(';').next().unwrap_or("");
+            corpo.push(' ');
+        }
+    }
+    // comentários { } e variantes ( ) ficam de fora
+    let mut limpo = String::new();
+    let mut fundo = 0;
+    for c in corpo.chars() {
+        match c {
+            '{' | '(' => fundo += 1,
+            '}' | ')' => fundo -= 1,
+            _ if fundo <= 0 => limpo.push(c),
+            _ => {}
+        }
+    }
+    let mut p = Posicao::de_variante(variante);
+    let mut lances = Vec::new();
+    for bruto in limpo.split_whitespace() {
+        // "12.e4" e "12..." -> o que vem depois dos pontos
+        let t = match bruto.rfind('.') {
+            Some(i) if bruto.starts_with(|c: char| c.is_ascii_digit()) => &bruto[i + 1..],
+            _ => bruto,
+        };
+        if t.is_empty() || t.starts_with('$') || matches!(t, "1-0" | "0-1" | "1/2-1/2" | "*") {
+            continue;
+        }
+        let limpa = |s: &str| s.trim_end_matches(['+', '#', '!', '?']).replace('0', "O");
+        let quero = limpa(t);
+        let m = p.legais().into_iter().find(|&m| limpa(&p.san(m)) == quero)?;
+        lances.push(m);
+        p = p.jogar(m);
+    }
+    Some((variante, lances))
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -625,8 +867,67 @@ mod testes {
         assert_eq!(p.fim(&h), Some(Fim::Repeticao));
     }
 
+    fn joga(p: &mut Posicao, t: &str) {
+        let m = p.legais().into_iter().find(|m| m.texto() == t).unwrap_or_else(|| panic!("lance {t}"));
+        *p = p.jogar(m);
+    }
+
+    #[test]
+    fn crazyhouse_devolve_a_peca() {
+        let mut p = Posicao::de_variante(Variante::Crazyhouse);
+        for t in ["e2e4", "d7d5", "e4d5", "d8d5"] {
+            joga(&mut p, t);
+        }
+        assert_eq!((p.mao[0][PEAO as usize], p.mao[1][PEAO as usize]), (1, 1));
+        // peão não cai na primeira nem na última fileira
+        assert!(p.legais().iter().filter(|m| m.de == MAO + PEAO as u8).all(|m| m.para >= 8 && m.para < 56));
+        let m = p.legais().into_iter().find(|m| m.texto() == "p@c4").unwrap();
+        assert_eq!(p.san(m), "@c4");
+        assert_eq!(p.jogar(m).mao[0][PEAO as usize], 0);
+    }
+
+    #[test]
+    fn captura_obrigatoria_e_vitorias() {
+        let mut p = Posicao::de_variante(Variante::Suicida);
+        joga(&mut p, "e2e4");
+        joga(&mut p, "d7d5");
+        assert_eq!(p.legais().iter().map(Lance::texto).collect::<Vec<_>>(), ["e4d5"]);
+        // suicida sem peças: quem está na vez ganha
+        let mut s = Posicao::fen("8/8/8/8/8/8/8/k7 w - - 0 1").unwrap();
+        s.variante = Variante::Suicida;
+        assert_eq!(s.fim(&[]), Some(Fim::Vitoria(true)));
+        let mut q = Posicao::fen("4k3/8/8/8/8/8/PP6/4K3 b - - 0 1").unwrap();
+        q.variante = Variante::Perdedores;
+        assert_eq!(q.fim(&[]), Some(Fim::Vitoria(false)));
+        // nas Perdedoras, o computador prefere entregar o que tem
+        let mut r = Posicao::fen("4k3/8/8/3p4/8/4R3/8/4K3 w - - 0 1").unwrap();
+        r.variante = Variante::Perdedores;
+        assert!(r.legais().contains(&pensar(&r, &[], Nivel::Medio, 3).unwrap()));
+    }
+
+    #[test]
+    fn pgn_vai_e_volta() {
+        let mut p = Posicao::inicial();
+        let (mut sans, mut lances) = (Vec::new(), Vec::new());
+        for t in ["e2e4", "e7e5", "f1c4", "b8c6", "d1h5", "g8f6", "h5f7"] {
+            let m = p.legais().into_iter().find(|m| m.texto() == t).unwrap();
+            sans.push(p.san(m));
+            lances.push(m);
+            p = p.jogar(m);
+        }
+        let s = pgn(Variante::Normal, &sans, p.fim(&[]));
+        assert!(s.contains("4. Qxf7# 1-0"), "{s}");
+        assert_eq!(ler_pgn(&s), Some((Variante::Normal, lances)));
+        assert!(ler_pgn("1. e4 {x} e5 2. Ke3").is_none());
+        assert_eq!(ler_pgn("[Variant \"Crazyhouse\"]\n1.d4 (1.e4) d5 *").unwrap().1.len(), 2);
+    }
+
     #[test]
     fn todo_nivel_devolve_um_lance_legal() {
+        for v in [Variante::Crazyhouse, Variante::Suicida, Variante::Perdedores] {
+            let p = Posicao::de_variante(v);
+            assert!(p.legais().contains(&pensar(&p, &[], Nivel::Facil, 5).unwrap()));
+        }
         let p = Posicao::inicial();
         for n in [Nivel::Facil, Nivel::Medio] {
             assert!(p.legais().contains(&pensar(&p, &[], n, 42).unwrap()));
