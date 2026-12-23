@@ -1595,3 +1595,4 @@
 { L"Excluir Senha", L"Delete Password" },
 { L"Este app precisa do WebView2 Runtime da Microsoft. Instale-o em go.microsoft.com/fwlink/p/?LinkId=2124703 e abra o app de novo.", L"This app needs Microsoft's WebView2 Runtime. Install it from go.microsoft.com/fwlink/p/?LinkId=2124703 and open the app again." },
 { L"Não foi possível abrir o iCloud. Feche os outros apps do iCloud e tente de novo.", L"Couldn't open iCloud. Close the other iCloud apps and try again." },
+{ L"Este papel de parede abre um programa. Programas podem fazer qualquer coisa no seu PC. Abrir mesmo assim?", L"This wallpaper opens a program. Programs can do anything on your PC. Open it anyway?" },
