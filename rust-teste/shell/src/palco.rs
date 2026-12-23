@@ -26,6 +26,8 @@ use crate::{anim, apps, dock, log, mesa, shell, ui};
 const T_FRENTE: usize = 1;
 const T_REFRESH: usize = 2;
 const T_BORDA: usize = 3;
+/// o intervalo do T_BORDA em uso: 33 ms com o ponteiro perto da borda ou a faixa levantada, 100 ms longe
+static RITMO_BORDA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(33);
 const T_LOGO: usize = 4;
 const T_FLY_GUARD: usize = 5;
 const WM_SM_FRAME: u32 = WM_APP + 198;
@@ -1932,6 +1934,12 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESU
                     let mut sr = RECT::default();
                     let _ = GetWindowRect(h, &mut sr);
                     let right = strip_on_right();
+                    // longe da borda não há o que responder depressa: um terço dos despertares (bateria)
+                    let perto = st.raised || st.dragging || (if right { wa.right - c.x } else { c.x - wa.left }) < 300;
+                    let ms = if perto { 33 } else { 100 };
+                    if RITMO_BORDA.swap(ms, std::sync::atomic::Ordering::Relaxed) != ms {
+                        SetTimer(h, T_BORDA, ms, None);
+                    }
                     let btn_up = GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0;
                     let edge = if right {
                         c.x >= wa.right - 2
@@ -2199,6 +2207,7 @@ fn turn_on() {
         st.hook_obj = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, None, Some(no_objeto), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         SetTimer(st.strip, T_REFRESH, 650, None);
         SetTimer(st.strip, T_BORDA, 33, None);
+        RITMO_BORDA.store(33, std::sync::atomic::Ordering::Relaxed);
     }
     log!("organizador: ligado (macOS 1:1 GPU + estacionamento)");
     mesa::settings_changed();
