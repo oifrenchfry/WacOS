@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
-use comum::app2d::{dw, read_lines, write_lines};
+use comum::app2d::dw;
 use comum::windows::core::*;
 use comum::windows::Win32::Foundation::*;
 use comum::windows::Win32::Graphics::DirectWrite::*;
@@ -228,8 +228,11 @@ fn valores_de(arquivo: &str) -> Vec<Vec<u16>> {
     out
 }
 
-/// arquivos de fontes já removidas que ainda estavam em uso
-const PENDENTES: &str = "fontes-a-apagar.txt";
+/// Onde fica o arquivo de uma fonte removida enquanto o Windows o segura: o serviço de Cache de Fontes mantém
+/// aberta toda fonte que já leu, e aí a Lixeira recusa o arquivo (mas renomear funciona)
+fn pasta_removidas() -> PathBuf {
+    pasta_usuario().with_file_name("FontsRemovidasWacOS")
+}
 
 fn para_lixeira(arquivo: &str) -> bool {
     let mut de: Vec<u16> = w(arquivo);
@@ -243,26 +246,34 @@ fn para_lixeira(arquivo: &str) -> bool {
     unsafe { SHFileOperationW(&mut op) == 0 && !Path::new(arquivo).exists() }
 }
 
-/// chamada ao abrir, antes de ler as fontes: termina as remoções que ficaram pela metade. Uma fonte
-/// instalada de novo (voltou ao registro) sai da lista sem ser apagada
+/// chamada ao abrir: tenta de novo mandar para a Lixeira o que ficou esperando
 pub fn apagar_pendentes() {
-    let lista = data_path(PENDENTES);
-    let antes: Vec<String> = read_lines(&lista).into_iter().filter(|p| !p.is_empty()).collect();
-    if antes.is_empty() {
-        return;
+    for e in std::fs::read_dir(pasta_removidas()).into_iter().flatten().flatten() {
+        para_lixeira(&e.path().to_string_lossy());
     }
-    let ficam: Vec<String> = antes.into_iter().filter(|p| do_usuario(p) && Path::new(p).exists() && valores_de(p).is_empty() && !para_lixeira(p)).collect();
-    write_lines(&lista, &ficam);
 }
 
-/// tira do registro e manda os arquivos (só os da pasta do usuário) para a Lixeira. O DirectWrite deste
-/// processo costuma segurar o arquivo aberto; aí ele vai na próxima vez que o app abrir. false: não saiu do registro
+/// tira o arquivo da pasta de fontes sem apagar (o nome fica livre para instalar de novo)
+fn guardar(arquivo: &str) -> bool {
+    let pasta = pasta_removidas();
+    let Some(nome) = Path::new(arquivo).file_name() else { return false };
+    let _ = std::fs::create_dir_all(&pasta);
+    let mut destino = pasta.join(nome);
+    let mut n = 2;
+    while destino.exists() {
+        destino = pasta.join(format!("{n} {}", nome.to_string_lossy()));
+        n += 1;
+    }
+    std::fs::rename(arquivo, destino).is_ok()
+}
+
+/// tira do registro e manda os arquivos (só os da pasta do usuário) para a Lixeira, na hora ou numa próxima
+/// vez que o app abrir. false: a fonte não saiu
 pub fn remover(f: &Familia) -> bool {
     let mut arquivos: Vec<String> = f.faces.iter().map(|x| x.arquivo.clone()).filter(|p| do_usuario(p)).collect();
     arquivos.sort();
     arquivos.dedup();
     let mut ok = !arquivos.is_empty();
-    let mut pendentes: Vec<String> = read_lines(&data_path(PENDENTES)).into_iter().filter(|p| !p.is_empty()).collect();
     for p in arquivos {
         let caminho = wz(&p);
         unsafe {
@@ -271,11 +282,8 @@ pub fn remover(f: &Familia) -> bool {
             }
             let _ = RemoveFontResourceW(pc(&caminho));
         }
-        if !para_lixeira(&p) && !pendentes.contains(&p) {
-            pendentes.push(p);
-        }
+        ok &= para_lixeira(&p) || guardar(&p);
     }
-    write_lines(&data_path(PENDENTES), &pendentes);
     avisar_mudanca();
     ok
 }
