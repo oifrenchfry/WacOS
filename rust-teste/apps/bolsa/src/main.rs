@@ -733,7 +733,9 @@ fn direita(x0: f32, x1: f32, altura: f32, dark: bool, tinta: Cor, cinza: Cor, fi
                     fill(rf(g.left, yy, g.right, yy + 0.5), fio, 0.0);
                     let v = min + (max - min) * f as f64;
                     let t_ = if inteiros { format!("{:.0}", v) } else { numero(v, virgula()) };
-                    text(&t_, &eixo, rf(g.right - 90.0, yy - 16.0, g.right - 2.0, yy - 1.0), cinza);
+                    // o número de cima fica por baixo da linha, para não encostar no seletor
+                    let topo = if k == 3 { yy + 1.0 } else { yy - 16.0 };
+                    text(&t_, &eixo, rf(g.right - 90.0, topo, g.right - 2.0, topo + 15.0), cinza);
                 }
                 for k in 0..=4 {
                     let xx = g.left + (g.right - g.left) * k as f32 / 4.0;
