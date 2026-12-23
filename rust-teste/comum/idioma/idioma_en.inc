@@ -1,5 +1,28 @@
 // Traduções que entraram no main depois do ponto do porte (4d4a898..88055ba), lidas pelo build.rs junto com src/comum
 // textos que ainda apareciam em português (Ajustes, Finder, Time Machine e voz)
+// Notas: bloqueadas
+{ L"Bloqueada", L"Locked" },
+{ L"Senha", L"Password" },
+{ L"Esta nota está bloqueada.", L"This note is locked." },
+{ L"Digitar Senha", L"Enter Password" },
+{ L"Essa não é a senha desta nota.", L"That isn't the password for this note." },
+{ L"Digite a senha das Notas", L"Enter the Notes Password" },
+{ L"É a senha que protege as suas notas bloqueadas.", L"It's the password that protects your locked notes." },
+{ L"Crie uma senha para as Notas", L"Create a Notes Password" },
+{ L"Ela protege as notas bloqueadas. Se você esquecer, não há como recuperar o que estiver nelas.", L"It protects your locked notes. If you forget it, what's in them can't be recovered." },
+{ L"Digite a senha de novo", L"Enter the Password Again" },
+{ L"Para confirmar que foi digitada certa.", L"To make sure you typed it correctly." },
+{ L"Definir Senha", L"Set Password" },
+{ L"As senhas não são iguais", L"The Passwords Don't Match" },
+{ L"Tente bloquear a nota outra vez.", L"Try locking the note again." },
+{ L"Esta nota não pode ser bloqueada", L"This note can't be locked" },
+{ L"Notas com anexos não podem ser bloqueadas.", L"Notes with attachments can't be locked." },
+{ L"Para ver esta nota.", L"To view this note." },
+{ L"Ver Nota…", L"View Note…" },
+{ L"Remover Bloqueio", L"Remove Lock" },
+{ L"Fechar Todas as Notas Bloqueadas", L"Close All Locked Notes" },
+{ L"Notas bloqueadas não recebem anexos", L"Locked notes can't take attachments" },
+{ L"Remova o bloqueio da nota para anexar arquivos ou desenhos.", L"Remove the note's lock to attach files or drawings." },
 // Photo Booth: efeitos
 { L"Brilho Suave", L"Glow" },
 { L"Sépia", L"Sepia" },

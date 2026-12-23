@@ -8,6 +8,7 @@
 //!                   --galeria --aa --foco-lista --acoes=a;b --larguras=L,M --sem-lateral --busca=x] [--nota-rapida]
 #![windows_subsystem = "windows"]
 
+mod cofre;
 mod dados;
 mod editor;
 
@@ -152,6 +153,8 @@ struct Sheet {
     act: Option<Rc<dyn Fn()>>,
     campo: bool,
     aviso: bool,
+    /// o campo é uma senha (mostra bolinhas)
+    secreto: bool,
 }
 #[derive(Clone, Default)]
 struct Stroke {
@@ -240,6 +243,10 @@ struct App {
     sheet_ok: RectF,
     sheet_cancel: RectF,
     ia_campo: TextField,
+    /// a senha das Notas já digitada nesta sessão (sal e chave)
+    senha: Option<(cofre::Sal, cofre::Chave)>,
+    /// o botão "Digitar Senha" do aviso de nota bloqueada
+    abrir_rect: RectF,
     ia_on: bool,
     ia_t0: u64,
     ia_rotulo: String,
@@ -1247,7 +1254,10 @@ unsafe fn draw_list(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &Pal
             t2 = if dark { col(1.0, 1.0, 1.0, 0.6) } else { col(0.0, 0.0, 0.0, 0.46) };
         }
         let (o1, o2) = if m26 { (3.0, 2.0) } else { (0.0, 0.0) };
-        text(rt, br, &n.title(), &a().f.f13b, rf(tx, y + 8.0 + o1, r - 22.0, y + 26.0 + o1), t1);
+        if n.cofre.is_some() {
+            glyph(rt, br, if n.fechada() { "lock.fill" } else { "lock.open" }, r - 24.0, y + 17.0 + o1, 11.0, 13.0, t2);
+        }
+        text(rt, br, &n.title(), &a().f.f13b, rf(tx, y + 8.0 + o1, r - if n.cofre.is_some() { 34.0 } else { 22.0 }, y + 26.0 + o1), t1);
         let d = short_date(n.modified);
         let dwid = text_w(&a().f.f12, &d);
         text(rt, br, &d, &a().f.f12, rf(tx, y + 26.0 + o2, tx + dwid + 2.0, y + 43.0 + o2), tdate);
@@ -1453,11 +1463,20 @@ unsafe fn draw_sheet(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &Pa
         stroke_rr(rt, br, inflate(fr, 1.0), 8.0, col(ac.r, ac.g, ac.b, 0.6), 2.0);
         let trr = rf(fr.left + 9.0, fr.top, fr.right - 9.0, fr.bottom);
         if a().ia_campo.is_empty() {
-            text(rt, br, &tr("Ex.: organize em tópicos, traduza para o inglês…"), &a().f.f13, trr, pal.text3);
+            text(rt, br, &tr(if sh.secreto { "Senha" } else { "Ex.: organize em tópicos, traduza para o inglês…" }), &a().f.f13, trr, pal.text3);
         }
         let tf = a().f.f13.clone();
         let mut campo = std::mem::take(&mut a().ia_campo);
-        text_field(rt, br, &mut campo, &tf, trr, pal.text, true, false);
+        if sh.secreto {
+            // desenha bolinhas no lugar, com o cursor e a seleção nos mesmos pontos
+            let mut bolas = TextField { text: vec![0x2022; campo.text.len()], caret: campo.caret, anchor: campo.anchor, scroll_x: campo.scroll_x, ..Default::default() };
+            text_field(rt, br, &mut bolas, &tf, trr, pal.text, true, false);
+            campo.scroll_x = bolas.scroll_x;
+            campo.last_rect = bolas.last_rect;
+            campo.last_offset = bolas.last_offset;
+        } else {
+            text_field(rt, br, &mut campo, &tf, trr, pal.text, true, false);
+        }
         a().ia_campo = campo;
     }
     let by = y + h - 16.0 - 28.0;
@@ -1472,6 +1491,194 @@ unsafe fn draw_sheet(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &Pa
     fill_rr(rt, br, a().sheet_ok, 7.0, if sh.campo || sh.aviso { col(0.0, 0.48, 1.0, 1.0) } else { col(1.0, 0.27, 0.23, 1.0) });
     text(rt, br, &sh.ok, &a().f.f13c, a().sheet_ok, col(1.0, 1.0, 1.0, 1.0));
 }
+unsafe fn draw_bloqueada(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &Pal, area: RectF) {
+    let (cx, cy) = ((area.left + area.right) / 2.0, (area.top + area.bottom) / 2.0);
+    glyph(rt, br, "lock.fill", cx, cy - 56.0, 40.0, 46.0, pal.text3);
+    text(rt, br, &tr("Esta nota está bloqueada."), &a().f.f13c, rf(area.left + 12.0, cy - 20.0, area.right - 12.0, cy), pal.text2);
+    let r = rf(cx - 70.0, cy + 14.0, cx + 70.0, cy + 42.0);
+    a().abrir_rect = r;
+    fill_rr(rt, br, r, 7.0, col(0.0, 0.48, 1.0, 1.0));
+    text(rt, br, &tr("Digitar Senha"), &a().f.f13c, r, col(1.0, 1.0, 1.0, 1.0));
+}
+
+// ------------------------------------------------------------------ notas bloqueadas
+
+fn nota_fechada() -> bool {
+    !a().sel.is_null() && alive(a().sel) && note(a().sel).is_some_and(|n| n.fechada())
+}
+
+/// a folha que pede uma senha e entrega o texto a `f`
+fn pede_senha(titulo: &str, msg: &str, ok: &str, f: impl Fn(String) + 'static) {
+    a().ia_campo.set_text("", false);
+    a().sheet = Sheet {
+        on: true,
+        title: tr(titulo),
+        msg: tr(msg),
+        ok: tr(ok),
+        act: Some(Rc::new(move || {
+            let s = a().ia_campo.string();
+            a().ia_campo.set_text("", false);
+            if !s.is_empty() {
+                f(s);
+            }
+            invalidate();
+        })),
+        campo: true,
+        aviso: false,
+        secreto: true,
+    };
+    invalidate();
+}
+
+fn senha_errada() {
+    aviso(&tr("Senha incorreta"), &tr("Essa não é a senha desta nota."));
+}
+
+/// a senha das Notas (pedindo, ou criando na primeira vez) entregue a `f`
+fn com_senha(f: Rc<dyn Fn(cofre::Sal, cofre::Chave)>) {
+    if let Some((sal, chave)) = a().senha {
+        f(sal, chave);
+    } else if cofre::senha_definida(&data_dir()) {
+        pede_senha("Digite a senha das Notas", "É a senha que protege as suas notas bloqueadas.", "OK", move |s| match cofre::conferir(&data_dir(), &s) {
+            Some((sal, chave)) => {
+                a().senha = Some((sal, chave));
+                f(sal, chave);
+            }
+            None => senha_errada(),
+        });
+    } else {
+        pede_senha("Crie uma senha para as Notas", "Ela protege as notas bloqueadas. Se você esquecer, não há como recuperar o que estiver nelas.", "Continuar", move |primeira| {
+            let f = f.clone();
+            pede_senha("Digite a senha de novo", "Para confirmar que foi digitada certa.", "Definir Senha", move |segunda| {
+                if segunda != primeira {
+                    aviso(&tr("As senhas não são iguais"), &tr("Tente bloquear a nota outra vez."));
+                } else if let Some((sal, chave)) = cofre::definir_senha(&data_dir(), &segunda) {
+                    a().senha = Some((sal, chave));
+                    f(sal, chave);
+                }
+            });
+        });
+    }
+}
+
+fn bloquear_nota(n: *mut Note) {
+    if !alive(n) {
+        return;
+    }
+    if note(n).unwrap().paras.iter().any(|p| p.kind == K_FILE) {
+        aviso(&tr("Esta nota não pode ser bloqueada"), &tr("Notas com anexos não podem ser bloqueadas."));
+        return;
+    }
+    com_senha(Rc::new(move |sal, chave| {
+        if !alive(n) {
+            return;
+        }
+        let nt = note(n).unwrap();
+        if nt.bloquear(sal, chave) {
+            save_note(nt);
+        }
+        refresh();
+    }));
+}
+
+/// abre `n` (e as outras com a mesma senha) e então faz `depois`
+fn abrir_bloqueada(n: *mut Note, depois: Rc<dyn Fn()>) {
+    if !alive(n) {
+        return;
+    }
+    let abrir_todas = move |chave: cofre::Chave| -> bool {
+        if !alive(n) || !note(n).unwrap().abrir(chave) {
+            return false;
+        }
+        let sal = note(n).unwrap().cofre.as_ref().map(|c| c.sal);
+        for x in store().notes.iter_mut() {
+            if x.cofre.as_ref().map(|c| c.sal) == sal {
+                x.abrir(chave);
+            }
+        }
+        if a().sel == n {
+            editor::set_note(n);
+        }
+        refresh();
+        true
+    };
+    if let Some((_, chave)) = a().senha {
+        if abrir_todas(chave) {
+            depois();
+            return;
+        }
+    }
+    pede_senha("Digite a senha das Notas", "Para ver esta nota.", "OK", move |s| {
+        let Some(sal) = note(n).filter(|_| alive(n)).and_then(|x| x.cofre.as_ref().map(|c| c.sal)) else { return };
+        match cofre::derivar(&s, &sal) {
+            Some(chave) if abrir_todas(chave) => {
+                if cofre::conferir(&data_dir(), &s).is_some_and(|x| x.0 == sal) {
+                    a().senha = Some((sal, chave));
+                }
+                depois();
+            }
+            _ => senha_errada(),
+        }
+    });
+}
+
+fn remover_bloqueio(n: *mut Note) {
+    abrir_bloqueada(n, Rc::new(move || {
+        if !alive(n) {
+            return;
+        }
+        let nt = note(n).unwrap();
+        nt.cofre = None;
+        nt.dirty = true;
+        save_note(nt);
+        refresh();
+    }));
+}
+
+/// Fechar Todas as Notas Bloqueadas
+fn fechar_bloqueadas() {
+    let aberta = a().sel;
+    if !aberta.is_null() && alive(aberta) && note(aberta).is_some_and(|x| x.cofre.is_some()) {
+        editor::set_note(std::ptr::null_mut());
+        if a().focus == Focus::Editor {
+            a().focus = Focus::List;
+            editor::focus(false);
+        }
+    }
+    for x in store().notes.iter_mut() {
+        x.fechar();
+    }
+    a().senha = None;
+    refresh();
+}
+
+/// o menu do cadeado: os itens para a nota `n`; as ids 20 a 23 são tratadas por `age_bloqueio`
+fn itens_bloqueio(n: *mut Note) -> Vec<Item> {
+    let mut v = Vec::new();
+    match note(n).filter(|_| alive(n)) {
+        Some(x) if x.cofre.is_some() => {
+            if x.fechada() {
+                v.push(Item::new(tr("Ver Nota…"), 20));
+            }
+            v.push(Item::new(tr("Remover Bloqueio"), 22));
+        }
+        x => v.push(Item::new(tr("Bloquear Nota"), 21).disabled(x.is_none_or(|x| x.folder == "apagadas"))),
+    }
+    let abertas = store().notes.iter().any(|x| x.cofre.is_some() && !x.fechada());
+    v.push(Item::new(tr("Fechar Todas as Notas Bloqueadas"), 23).disabled(!abertas));
+    v
+}
+fn age_bloqueio(n: *mut Note, id: i32) {
+    match id {
+        20 => abrir_bloqueada(n, Rc::new(|| {})),
+        21 => bloquear_nota(n),
+        22 => remover_bloqueio(n),
+        23 => fechar_bloqueadas(),
+        _ => {}
+    }
+    invalidate();
+}
+
 unsafe fn draw_drag_ghost(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &Pal) {
     if !a().dragging {
         return;
@@ -1750,8 +1957,11 @@ unsafe fn render(rt: &ID2D1RenderTarget) {
         if !gal {
             draw_list(rt, &br, &pal);
         }
+        a().abrir_rect = rf(0.0, 0.0, 0.0, 0.0);
         if !editor::current().is_null() {
             editor::draw(rt, ed_area);
+        } else if nota_fechada() {
+            draw_bloqueada(rt, &br, &pal, ed_area);
         }
     }
     // barras de cima (por cima do conteúdo rolado)
@@ -2220,15 +2430,18 @@ fn note_menu(n: *mut Note, sp: POINT) {
             }
         }
         add("mac", tr("Notas (No Meu Mac)"));
-        vec![
+        let mut itens = vec![
             Item::new(tr(if nt.pinned { "Desafixar Nota" } else { "Fixar Nota" }), 1),
             Item::sep(),
             Item::new(tr("Apagar"), 2).shortcut("Delete"),
-            Item::new(tr("Duplicar"), 3),
+            Item::new(tr("Duplicar"), 3).disabled(nt.cofre.is_some()),
             Item::new(tr("Mover para"), 0).sub(sub),
             Item::sep(),
-            Item::new(tr("Copiar Texto"), 12),
-        ]
+            Item::new(tr("Copiar Texto"), 12).disabled(nt.fechada()),
+            Item::sep(),
+        ];
+        itens.extend(itens_bloqueio(n));
+        itens
     };
     let id = ctxmenu::show_items(a().hwnd, sp, &items);
     match id {
@@ -2254,6 +2467,7 @@ fn note_menu(n: *mut Note, sp: POINT) {
         }
         10 => recover_note(n),
         12 => copy_text(&nt.plain_text()),
+        20..=23 => age_bloqueio(n, id),
         x if x >= 100 && ((x - 100) as usize) < ids.len() => {
             move_note(n, &ids[(x - 100) as usize]);
             build_rows();
@@ -2367,12 +2581,15 @@ fn unavailable_menu(b: B) {
     let r = btn(b).r;
     let items = match b {
         B::Share => vec![Item::new(tr("Copiar Nota"), 1), Item::new(tr("Copiar Título"), 2)],
-        B::Lock => vec![Item::new(tr("Bloquear Nota"), 1).disabled(true)],
+        B::Lock => itens_bloqueio(a().sel),
         B::Collab => vec![Item::new(tr("Colaborar requer iCloud"), 1).disabled(true)],
         B::Audio => vec![Item::new(tr("Gravar Áudio indisponível"), 1).disabled(true)],
         _ => vec![Item::new(tr("Fotos e arquivos indisponíveis"), 1).disabled(true)],
     };
     let id = ctxmenu::show_items(a().hwnd, screen_pt(r.left, r.bottom + 4.0), &items);
+    if b == B::Lock {
+        age_bloqueio(a().sel, id);
+    }
     if b == B::Share {
         if let Some(n) = note(editor::current()) {
             match id {
@@ -2422,8 +2639,17 @@ fn table_cmd() {
     focus_editor();
 }
 /// anexo: Abrir do Windows; vários arquivos de uma vez
+/// anexos e desenhos ficariam à vista no disco: nota bloqueada não recebe
+fn recusa_anexo() -> bool {
+    let bloqueada = note(editor::current()).is_some_and(|n| n.cofre.is_some());
+    if bloqueada {
+        aviso(&tr("Notas bloqueadas não recebem anexos"), &tr("Remova o bloqueio da nota para anexar arquivos ou desenhos."));
+        invalidate();
+    }
+    bloqueada
+}
 fn attach_cmd() {
-    if editor::current().is_null() {
+    if editor::current().is_null() || recusa_anexo() {
         return;
     }
     unsafe {
@@ -2547,6 +2773,7 @@ fn pedir_ia_livre() {
         })),
         campo: true,
         aviso: false,
+        secreto: false,
     };
     invalidate();
 }
@@ -2648,7 +2875,7 @@ fn click_button(b: B) {
         B::Table => table_cmd(),
         B::Attach | B::Media => attach_cmd(),
         B::Markup => {
-            if !editor::current().is_null() {
+            if !editor::current().is_null() && !recusa_anexo() {
                 a().sk = Sketch { on: true, ..Default::default() };
                 editor::focus(false);
             }
@@ -2660,8 +2887,11 @@ fn click_button(b: B) {
             // macOS 26: o "⋯" do editor junta o que não coube na barra
             let Some(n) = note(editor::current()) else { return };
             let r = btn(B::EdMore).r;
-            let items = [Item::new(tr(if n.pinned { "Desafixar Nota" } else { "Fixar Nota" }), 1).disabled(n.folder == "apagadas"), Item::sep(), Item::new(tr("Bloquear Nota"), 2).disabled(true), Item::new(tr("Colaborar requer iCloud"), 3).disabled(true), Item::new(tr("Gravar Áudio indisponível"), 4).disabled(true)];
-            if ctxmenu::show_items(a().hwnd, screen_pt(r.left, r.bottom + 4.0), &items) == 1 {
+            let items = [Item::new(tr(if n.pinned { "Desafixar Nota" } else { "Fixar Nota" }), 1).disabled(n.folder == "apagadas"), Item::sep(), Item::new(tr(if n.cofre.is_some() { "Remover Bloqueio" } else { "Bloquear Nota" }), 2).disabled(n.folder == "apagadas"), Item::new(tr("Colaborar requer iCloud"), 3).disabled(true), Item::new(tr("Gravar Áudio indisponível"), 4).disabled(true)];
+            let id = ctxmenu::show_items(a().hwnd, screen_pt(r.left, r.bottom + 4.0), &items);
+            if id == 2 {
+                age_bloqueio(editor::current(), if n.cofre.is_some() { 22 } else { 21 });
+            } else if id == 1 {
                 n.pinned = !n.pinned;
                 n.dirty = true;
                 save_note(n);
@@ -3142,6 +3372,10 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     invalidate();
                     return LRESULT(0);
                 }
+                if editor_shown() && nota_fechada() && inr(&a().abrir_rect, p) {
+                    abrir_bloqueada(a().sel, Rc::new(focus_editor));
+                    return LRESULT(0);
+                }
                 // editor
                 if editor_shown() {
                     if let Some(n) = note(editor::current()) {
@@ -3494,6 +3728,14 @@ fn on_key_foco(h: HWND, k: u16, shift: bool, ctrl: bool) -> isize {
                 invalidate();
                 return 0;
             }
+            if v == VK_RETURN && nota_fechada() {
+                if a().gallery {
+                    a().gallery_open = true;
+                }
+                abrir_bloqueada(a().sel, Rc::new(focus_editor));
+                invalidate();
+                return 0;
+            }
             if (v == VK_RETURN || v == VK_TAB || v == VK_RIGHT) && !a().sel.is_null() {
                 if a().gallery {
                     a().gallery_open = true;
@@ -3775,6 +4017,8 @@ fn main() {
         sheet_ok: rf(0.0, 0.0, 0.0, 0.0),
         sheet_cancel: rf(0.0, 0.0, 0.0, 0.0),
         ia_campo: TextField::default(),
+        senha: None,
+        abrir_rect: rf(0.0, 0.0, 0.0, 0.0),
         ia_on: false,
         ia_t0: 0,
         ia_rotulo: String::new(),
