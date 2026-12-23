@@ -1923,6 +1923,9 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESU
                     }
                 }
                 T_BORDA => {
+                    if crate::leve::ninguem_vendo() {
+                        return LRESULT(0);
+                    }
                     let mut c = POINT::default();
                     let _ = GetCursorPos(&mut c);
                     let wa = area_principal();

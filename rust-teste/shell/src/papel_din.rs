@@ -936,12 +936,9 @@ pub fn mesa_vai_aparecer() {
 }
 
 // ------------------------------------------------------------------ cobertura
-/// cada monitor está coberto? Junta as janelas de cima (até a mesa) e mede quanto de cada monitor sobra à vista
-fn cobertas() -> Vec<bool> {
-    let mons = Motor::monitores();
-    if mons.is_empty() {
-        return Vec::new();
-    }
+/// a área das janelas de outros programas na frente da mesa (sem as do Shell, as invisíveis e as transparentes).
+/// Quem chama apaga a região
+pub(crate) unsafe fn janelas_na_frente() -> HRGN {
     struct Cx {
         me: u32,
         teste: bool,
@@ -985,18 +982,28 @@ fn cobertas() -> Vec<bool> {
         CombineRgn(cx.cob, cx.cob, cx.tmp, RGN_OR);
         TRUE
     }
+    let mut cx = Cx { me: GetCurrentProcessId(), teste: TESTE.lock().unwrap().is_some(), cob: CreateRectRgn(0, 0, 0, 0), tmp: CreateRectRgn(0, 0, 0, 0) };
+    let _ = EnumWindows(Some(cb), LPARAM(&mut cx as *mut _ as isize));
+    let _ = DeleteObject(cx.tmp);
+    cx.cob
+}
+/// cada monitor está coberto? Junta as janelas de cima (até a mesa) e mede quanto de cada monitor sobra à vista
+fn cobertas() -> Vec<bool> {
+    let mons = Motor::monitores();
+    if mons.is_empty() {
+        return Vec::new();
+    }
     unsafe {
-        let mut cx = Cx { me: GetCurrentProcessId(), teste: TESTE.lock().unwrap().is_some(), cob: CreateRectRgn(0, 0, 0, 0), tmp: CreateRectRgn(0, 0, 0, 0) };
-        let _ = EnumWindows(Some(cb), LPARAM(&mut cx as *mut _ as isize));
+        let (cob, tmp) = (janelas_na_frente(), CreateRectRgn(0, 0, 0, 0));
         let mut todas = Vec::new();
         for m in &mons {
-            let _ = SetRectRgn(cx.tmp, m.left, m.top, m.right, m.bottom);
-            CombineRgn(cx.tmp, cx.tmp, cx.cob, RGN_DIFF);
+            let _ = SetRectRgn(tmp, m.left, m.top, m.right, m.bottom);
+            CombineRgn(tmp, tmp, cob, RGN_DIFF);
             let area_mon = ((m.right - m.left) as f64 * (m.bottom - m.top) as f64).max(1.0);
-            todas.push(area_regiao(cx.tmp) / area_mon < COBERTA_FRACAO);
+            todas.push(area_regiao(tmp) / area_mon < COBERTA_FRACAO);
         }
-        let _ = DeleteObject(cx.cob);
-        let _ = DeleteObject(cx.tmp);
+        let _ = DeleteObject(cob);
+        let _ = DeleteObject(tmp);
         todas
     }
 }

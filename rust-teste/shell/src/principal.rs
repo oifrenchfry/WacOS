@@ -2673,6 +2673,7 @@ unsafe extern "system" fn msg_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LR
         return LRESULT(0);
     }
     if m == WM_WTSSESSION_CHANGE && matches!(w_.0 as u32, WTS_SESSION_LOCK | WTS_SESSION_UNLOCK) {
+        crate::leve::sessao_bloqueada(w_.0 as u32 == WTS_SESSION_LOCK);
         if w_.0 as u32 == WTS_SESSION_LOCK {
             ilha::media_wake_lock(); // a tela de bloqueio recebe a música tocando (#570)
         }
@@ -3474,6 +3475,11 @@ pub fn rodar(args: &[String]) -> i32 {
             return 1;
         }
         shell::load_settings();
+        // só no Shell de verdade, nunca nos processos vigias: no main() cada um deles subia estas threads também, contando o
+        // Tempo de Uso de novo por cima do mesmo arquivo. E baixar_simbolos=0 só vale com os ajustes já lidos
+        crate::tempo_tela::iniciar();
+        crate::semwin::agendar();
+        crate::sf_baixar::iniciar();
         backdrop::reload();
         anim::REDUCE_MOTION.store(shell::setting("reduzir_movimento", "0") == "1" || liquid::system1_ajuste(), Ordering::Relaxed); // System 1: sem animação
         anim::WORKSPACE_ANIMS.store(shell::setting("animar_espacos", "1").trim() != "0", Ordering::Relaxed);
