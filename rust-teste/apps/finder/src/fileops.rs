@@ -133,12 +133,19 @@ fn preserve_tags_and_mtime(src: &Path, dst: &Path) {
 
 fn stream_copy_with_cancel(src: &Path, dst: &Path, cancel: &AtomicBool, on_bytes: &mut impl FnMut(u64)) -> io::Result<()> {
     let mut in_f = File::open(src)?;
-    let mut out_f = File::create(dst)?;
+    let out_f = File::create(dst)?;
+    let r = stream_into(&mut in_f, out_f, cancel, on_bytes);
+    // cópia pela metade (disco cheio, leitura que falhou, cancelada) não fica com o nome do arquivo
+    if r.is_err() {
+        let _ = fs::remove_file(dst);
+    }
+    r
+}
+
+fn stream_into(in_f: &mut File, mut out_f: File, cancel: &AtomicBool, on_bytes: &mut impl FnMut(u64)) -> io::Result<()> {
     let mut buf = vec![0u8; 256 * 1024];
     loop {
         if cancel.load(Ordering::Relaxed) {
-            drop(out_f);
-            let _ = fs::remove_file(dst);
             return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
         }
         let n = in_f.read(&mut buf)?;
@@ -217,6 +224,22 @@ pub fn copy_entry_recursive(src: &Path, dst: &Path, replace: bool, cancel: &Atom
     copy_file_atomic(src, dst, replace, cancel, on_bytes)
 }
 
+/// há link ou junção em `p`? A cópia os pula, e apagar a origem depois sumiria com eles
+fn holds_link(p: &Path) -> io::Result<bool> {
+    let md = fs::symlink_metadata(p)?;
+    if md.file_type().is_symlink() {
+        return Ok(true);
+    }
+    if md.is_dir() {
+        for ent in fs::read_dir(p)? {
+            if holds_link(&ent?.path())? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 pub fn move_entry(src: &Path, dst: &Path, replace: bool, cancel: &AtomicBool, on_bytes: &mut impl FnMut(u64)) -> io::Result<()> {
     if cancel.load(Ordering::Relaxed) {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
@@ -239,6 +262,9 @@ pub fn move_entry(src: &Path, dst: &Path, replace: bool, cancel: &AtomicBool, on
         Err(e) => {
             let io_e = win32_err(&e);
             if io_e.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE.0 as i32) {
+                if holds_link(src)? {
+                    return Err(io::Error::new(io::ErrorKind::Unsupported, "holds links"));
+                }
                 copy_entry_recursive(src, dst, replace, cancel, on_bytes)?;
                 if md.is_dir() {
                     fs::remove_dir_all(src)?;

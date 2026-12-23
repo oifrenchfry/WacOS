@@ -2349,6 +2349,7 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 let _ = DestroyWindow(h);
             }
+            WM_QUERYENDSESSION => return LRESULT((largar_marcacao() && edicao::pode_desligar()) as isize),
             WM_DESTROY => {
                 let (mx, cv) = fila();
                 mx.lock().unwrap().quit = true;

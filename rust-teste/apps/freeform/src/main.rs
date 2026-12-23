@@ -1217,6 +1217,12 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 invalidate();
                 return LRESULT(0);
             }
+            // sair da conta ou desligar: grava o que o temporizador ainda não gravou
+            WM_QUERYENDSESSION => {
+                fim_texto();
+                gravar();
+                return LRESULT(1);
+            }
             WM_DESTROY => {
                 fim_texto();
                 gravar();

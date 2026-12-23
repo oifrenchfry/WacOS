@@ -82,6 +82,16 @@ pub fn pode_fechar() -> bool {
     true
 }
 
+/// ao sair da conta ou desligar: pergunta como no fechar, mas não apaga a cópia (o desligamento pode ser cancelado)
+pub fn pode_desligar() -> bool {
+    commit();
+    if !alterado() {
+        return true;
+    }
+    let r = message_box(&tr("Salvar as alterações no PDF?"), &tr("Pré-Visualização"), MB_YESNOCANCEL | MB_ICONWARNING);
+    r != IDCANCEL && (r != IDYES || salvar())
+}
+
 pub fn salvar() -> bool {
     commit();
     let Some(c) = ed().copia.clone() else { return true };
