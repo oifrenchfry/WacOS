@@ -1,0 +1,70 @@
+name: tmp-apps
+on:
+  push:
+    branches: [claude/project-thread-ofdona]
+permissions:
+  contents: read
+jobs:
+  win:
+    runs-on: windows-2022
+    env:
+      WACOS_EDICAO_UNICA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build
+        working-directory: rust-teste
+        shell: pwsh
+        run: |
+          cargo build --release -p wacos-senhas -p wacos-icloud -p wacos-safari 2>&1 | Tee-Object build.log
+          if ($LASTEXITCODE) { Write-Output "::error::$((Select-String build.log -Pattern '^error' -Context 0,8 | Select-Object -First 3 | % { @($_.Line) + $_.Context.PostContext }) -join '%0A')"; exit 1 }
+          cargo build --profile dll -p wacos-janelas
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item target\dll\WacOSWindow.dll target\release\ -Force
+      - name: Tests
+        working-directory: rust-teste
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          cargo test --release --no-fail-fast -p wacos-cofre -p wacos-icloud -p wacos-safari -p wacos-setup 2>&1 | Tee-Object tests.log
+          Write-Output "::notice title=tests::$((Select-String tests.log -Pattern '^test result' | % { $_.Line }) -join '%0A')"
+          Select-String tests.log -Pattern 'panicked at|FAILED|^error' -Context 0,3 | Select-Object -First 8 | % { Write-Output "::error::$((@($_.Line) + $_.Context.PostContext) -join '%0A')" }
+      - name: Resources
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\recursos.ps1 -Out "$env:RUNNER_TEMP\res"
+          $ok = 'WacOSMail','WacOSPages','WacOSNumbers','WacOSKeynote','WacOSPasswords' | % { "$_ ico=$(Test-Path "$env:RUNNER_TEMP\res\$_.ico")" }
+          Write-Output "::notice title=icons::$($ok -join '%0A')"
+      - name: Use the apps
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .tmp-ci\ui.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
+  print:
+    needs: win
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        i: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: shots
+      - name: print
+        run: |
+          n=$(printf '%02d' ${{ matrix.i }})
+          f=$(ls $n-*.jpg | head -1)
+          base64 -w0 "$f" > b64
+          split -b 4000 -d -a 3 b64 part-
+          k=0
+          for p in part-*; do
+            if [ $k -lt 10 ]; then echo "::notice title=$f $k::$(cat $p)"; elif [ $k -lt 20 ]; then echo "::warning title=$f $k::$(cat $p)"; fi
+            k=$((k+1))
+          done
