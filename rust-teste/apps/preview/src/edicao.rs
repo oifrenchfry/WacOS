@@ -51,19 +51,21 @@ fn apagar_copia() {
     }
 }
 
-/// antes de abrir outro documento: oferece salvar e esquece o anterior
-pub fn novo_documento() {
+/// antes de abrir outro documento: oferece salvar e esquece o anterior.
+/// false = não deu para salvar; fica no documento atual, que as alterações só existem na cópia
+pub fn novo_documento() -> bool {
     fechar_caixa();
     if alterado() {
         let r = message_box(&tr("Salvar as alterações no PDF?"), &tr("Pré-Visualização"), MB_YESNO | MB_ICONWARNING);
-        if r == IDYES {
-            salvar();
+        if r == IDYES && !salvar() {
+            return false;
         }
         apagar_copia();
     }
     SENHA.lock().unwrap_or_else(|e| e.into_inner()).clear();
     ed().campos.clear();
     ed().pedindo_senha = false;
+    true
 }
 
 /// ao fechar a janela: false = o usuário desistiu de fechar

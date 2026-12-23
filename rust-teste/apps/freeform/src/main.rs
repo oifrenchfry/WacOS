@@ -222,6 +222,10 @@ fn apagar_quadro(i: usize) {
     }
     fim_texto();
     let id = a().abas.remove(i).id;
+    // apagar um quadro acima do atual não troca o que está na tela
+    if i < a().atual {
+        a().atual -= 1;
+    }
     if !modo_foto() {
         para_a_lixeira(&pasta().join(format!("{id}.json")));
     }
@@ -362,13 +366,15 @@ fn fim_texto() {
     let Some(it) = aba().q.itens.get(e.item) else { return };
     let texto_solto = matches!(it, Item::Texto { .. });
     if it.texto() != Some(t.as_str()) {
-        antes();
+        // a caixa de texto nova (ainda vazia) já entrou no desfazer quando foi criada
+        if !(texto_solto && it.texto() == Some("")) {
+            antes();
+        }
         aba().q.itens[e.item].por_texto(t.clone());
         mudou();
     }
     // uma caixa de texto vazia não fica no quadro
     if texto_solto && t.trim().is_empty() {
-        antes();
         aba().q.itens.remove(e.item);
         a().selecao = None;
         mudou();
@@ -400,6 +406,8 @@ fn colar(mut i: Item) {
 
 fn desfazer(refazer: bool) {
     fim_texto();
+    // no meio de um arrasto, o resto do movimento iria para o item errado
+    a().arrasto = Arrasto::Nada;
     let x = aba();
     let feito = if refazer { x.historia.refazer(&mut x.q.itens) } else { x.historia.desfazer(&mut x.q.itens) };
     if feito {

@@ -44,6 +44,30 @@ fn desfaz_e_refaz() {
 }
 
 #[test]
+fn clicar_nao_apaga_o_refazer_mas_mudar_apaga() {
+    let mut itens = vec![nota(0.0)];
+    let mut h = Historia::default();
+    h.guardar(&itens);
+    itens.push(nota(1.0));
+    assert!(h.desfazer(&mut itens));
+    h.guardar(&itens); // clicou num item sem mover
+    assert!(h.refazer(&mut itens));
+    assert_eq!(itens.len(), 2);
+
+    assert!(h.desfazer(&mut itens));
+    h.guardar(&itens);
+    itens.push(nota(2.0));
+    assert!(!h.refazer(&mut itens));
+    assert_eq!(itens, [nota(0.0), nota(2.0)]);
+
+    // desfazer a mudança nova não traz de volta um refazer antigo
+    assert!(h.desfazer(&mut itens));
+    assert!(h.refazer(&mut itens));
+    assert_eq!(itens, [nota(0.0), nota(2.0)]);
+    assert!(!h.refazer(&mut itens));
+}
+
+#[test]
 fn grava_e_le() {
     let q = Quadro {
         titulo: "Ideias".into(),
