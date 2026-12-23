@@ -17,9 +17,9 @@ fn salvar() {
 /// onde começa o título "Álbuns", nos dois desenhos da barra lateral
 fn topo() -> f32 {
     if bar() > 0.0 {
-        256.0
+        320.0
     } else {
-        226.0
+        294.0
     }
 }
 fn area(altura: f32) -> RectF {
@@ -70,6 +70,8 @@ pub fn pintar_lateral(altura: f32, dark: bool, text_c: Cor, gray: Cor, accent: C
 pub fn titulo() -> String {
     if a().view == VISTA {
         a().albuns.get(a().album).map(|p| p.name.clone()).unwrap_or_default()
+    } else if a().view == RECORTE {
+        a().recorte.0.clone()
     } else {
         tr(NAMES[a().view as usize])
     }

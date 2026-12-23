@@ -32,6 +32,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "alloc-no-stdlib"
+version = "2.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc7bb162ec39d46ab1ca8c77bf72e890535becd1751bb45f64c597edb4c8c6b3"
+
+[[package]]
+name = "alloc-stdlib"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195"
+dependencies = [
+ "alloc-no-stdlib",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -87,6 +102,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "710f1dd022ef4e93f8a438b4ba958de7f64308434fa6a87104481645cc30068b"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "brotli-decompressor"
+version = "5.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
 ]
 
 [[package]]
@@ -328,6 +353,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1a8bfa975b1aec2145850fcaa1c6fe269a16578c44705a532ae3edc92b8881c7"
 dependencies = [
  "cipher 0.4.4",
+]
+
+[[package]]
+name = "ecb"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26f2a8b3e564eba0877223dc343703ad0385794e882e6d13f3a4dd5c6b1f41ac"
+dependencies = [
+ "cipher 0.5.2",
 ]
 
 [[package]]
@@ -622,14 +656,14 @@ dependencies = [
  "aes 0.8.4",
  "bitflags",
  "cbc 0.1.2",
- "ecb",
+ "ecb 0.1.2",
  "encoding_rs",
  "flate2",
  "getrandom 0.4.3",
  "indexmap",
  "itoa",
  "log",
- "md-5",
+ "md-5 0.10.6",
  "nom",
  "rand",
  "rangemap",
@@ -637,7 +671,33 @@ dependencies = [
  "stringprep",
  "thiserror 2.0.21",
  "ttf-parser",
- "weezl",
+ "weezl 0.1.12",
+]
+
+[[package]]
+name = "lopdf"
+version = "0.48.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e32d92ba4102ffe82657c3a174078dac23c6ba3190357ff0dd4e8c10585a3328"
+dependencies = [
+ "aes 0.9.4",
+ "bitflags",
+ "brotli-decompressor",
+ "cbc 0.2.1",
+ "ecb 0.2.1",
+ "encoding_rs",
+ "flate2",
+ "getrandom 0.4.3",
+ "indexmap",
+ "itoa",
+ "log",
+ "md-5 0.11.0",
+ "nom",
+ "rangemap",
+ "sha2 0.11.3",
+ "stringprep",
+ "thiserror 2.0.21",
+ "weezl 0.2.1",
 ]
 
 [[package]]
@@ -654,6 +714,16 @@ checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
 dependencies = [
  "cfg-if",
  "digest 0.10.7",
+]
+
+[[package]]
+name = "md-5"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
+dependencies = [
+ "cfg-if",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -818,6 +888,12 @@ name = "rangemap"
 version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2d43a8c8c74056248124068fde0df374d1ddf9039e747d190f01c36faeaab08"
+
+[[package]]
+name = "roxmltree"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
 name = "rsqlite-vfs"
@@ -1058,7 +1134,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.59.0",
@@ -1168,6 +1244,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "wacos-adesivos"
+version = "0.1.0"
+dependencies = [
+ "wacos-comum",
+]
+
+[[package]]
 name = "wacos-ajustes"
 version = "0.1.0"
 dependencies = [
@@ -1202,6 +1285,14 @@ name = "wacos-barra-teste"
 version = "0.1.0"
 dependencies = [
  "windows",
+]
+
+[[package]]
+name = "wacos-bolsa"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "wacos-comum",
 ]
 
 [[package]]
@@ -1277,6 +1368,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wacos-dicionario"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "wacos-comum",
+]
+
+[[package]]
 name = "wacos-ferramentas"
 version = "0.1.0"
 dependencies = [
@@ -1294,6 +1393,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wacos-fontes"
+version = "0.1.0"
+dependencies = [
+ "wacos-comum",
+]
+
+[[package]]
 name = "wacos-forcar"
 version = "0.1.0"
 dependencies = [
@@ -1308,10 +1414,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "wacos-freeform"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wacos-comum",
+]
+
+[[package]]
 name = "wacos-gancho"
 version = "0.1.0"
 dependencies = [
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "wacos-gravador"
+version = "0.1.0"
+dependencies = [
+ "wacos-comum",
 ]
 
 [[package]]
@@ -1342,6 +1464,16 @@ name = "wacos-lembretes"
 version = "0.1.0"
 dependencies = [
  "wacos-comum",
+]
+
+[[package]]
+name = "wacos-livros"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+ "wacos-comum",
+ "webview2-com",
+ "zip",
 ]
 
 [[package]]
@@ -1382,9 +1514,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "wacos-podcasts"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+ "serde_json",
+ "wacos-comum",
+]
+
+[[package]]
 name = "wacos-preview"
 version = "0.1.0"
 dependencies = [
+ "lopdf 0.48.0",
  "wacos-comum",
 ]
 
@@ -1407,7 +1549,7 @@ dependencies = [
 name = "wacos-safari"
 version = "0.1.0"
 dependencies = [
- "lopdf",
+ "lopdf 0.42.0",
  "qrcodegen",
  "rusqlite",
  "serde_json",
@@ -1472,6 +1614,13 @@ dependencies = [
 
 [[package]]
 name = "wacos-troca"
+version = "0.1.0"
+dependencies = [
+ "wacos-comum",
+]
+
+[[package]]
+name = "wacos-xadrez"
 version = "0.1.0"
 dependencies = [
  "wacos-comum",
@@ -1571,6 +1720,12 @@ name = "weezl"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
+
+[[package]]
+name = "weezl"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4ca08e5ef825b65b056d9efbd95c8750683f0a6d0466d02e96dc2e4e360f3d2"
 
 [[package]]
 name = "windows"

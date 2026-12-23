@@ -792,6 +792,8 @@ pub fn current() -> *mut Note {
     e().n
 }
 pub fn set_note(n: *mut Note) {
+    // uma nota bloqueada e fechada não entra no editor
+    let n = if !n.is_null() && unsafe { (*n).fechada() } { std::ptr::null_mut() } else { n };
     let ed = e();
     if n == ed.n {
         return;
@@ -1342,6 +1344,10 @@ pub fn copy(cut: bool) {
 unsafe fn clip_anexos() -> Vec<String> {
     use comum::windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
     let mut out = Vec::new();
+    // nota bloqueada não recebe anexos (ficariam à vista no disco)
+    if has_note() && nn().cofre.is_some() {
+        return out;
+    }
     if let Ok(h) = GetClipboardData(15 /* CF_HDROP */) {
         let d = HDROP(h.0);
         for i in 0..DragQueryFileW(d, u32::MAX, None) {

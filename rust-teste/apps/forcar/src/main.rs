@@ -101,7 +101,7 @@ fn is_ours(exe: &str) -> bool {
 fn our_name(exe: &str) -> String {
     OURS.iter().find(|t| t.0 == exe).map(|t| tr_pick(t.1, t.2)).unwrap_or_default()
 }
-const OURS: [(&str, &str, &str); 27] = [
+const OURS: [(&str, &str, &str); 32] = [
         ("wacosfinder.exe", "Finder", "Finder"),
         ("wacossettings.exe", "Ajustes do Sistema", "System Settings"),
         ("wacosactivitymonitor.exe", "Monitor de Atividade", "Activity Monitor"),
@@ -124,6 +124,11 @@ const OURS: [(&str, &str, &str); 27] = [
         ("wacostimemachine.exe", "Time Machine", "Time Machine"),
         ("wacosmusic.exe", "Música", "Music"),
         ("wacosquicktime.exe", "QuickTime Player", "QuickTime Player"),
+        ("wacospodcasts.exe", "Podcasts", "Podcasts"),
+        ("wacosbooks.exe", "Livros", "Books"),
+        ("wacosfreeform.exe", "Freeform", "Freeform"),
+        ("wacostv.exe", "TV", "TV"),
+        ("wacosfindmy.exe", "Buscar", "Find My"),
         ("wacosmail.exe", "Mail", "Mail"),
         ("wacospages.exe", "Pages", "Pages"),
         ("wacosnumbers.exe", "Numbers", "Numbers"),

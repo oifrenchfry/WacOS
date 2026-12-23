@@ -1,0 +1,17 @@
+[package]
+name = "wacos-livros"
+version = "0.1.0"
+edition = "2021"
+description = "Livros (o Books do macOS)"
+publish = false
+build = "../../recursos/build.rs"
+
+[[bin]]
+name = "WacOSBooks"
+path = "src/main.rs"
+
+[dependencies]
+comum = { package = "wacos-comum", path = "../../comum" }
+webview2-com = "0.33"
+roxmltree = "0.20"
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }

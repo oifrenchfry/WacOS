@@ -19,6 +19,7 @@ pub mod ampliacao;
 pub mod barravideo;
 pub mod btaudio;
 pub mod campo;
+pub mod capas; // capas baixadas ou lidas do disco, como bitmaps do Direct2D (Podcasts, Livros)
 pub mod cantos_dwm; // raio dos cantos do DWM pelo WacOSCantos.exe (apps/cantos)
 pub mod app2d;
 pub mod barramac;

@@ -40,6 +40,10 @@ pub const REG_PREVIEW: &str = if UNICA { "WacOS Preview" } else { "WacOS (Rust) 
 pub const PROG_TEXTEDIT: &str = if UNICA { "SequoiaTextEdit.Document" } else { "WacOSRust.TextEdit.Document" };
 pub const CAP_TEXTEDIT: &str = if UNICA { "Software\\SequoiaShell\\TextEdit\\Capabilities" } else { "Software\\WacOS-Rust\\TextEdit\\Capabilities" };
 pub const REG_TEXTEDIT: &str = if UNICA { "WacOS TextEdit" } else { "WacOS (Rust) TextEdit" };
+/// Livros para EPUB, como no Mac
+pub const PROG_LIVROS: &str = if UNICA { "SequoiaBooks.Book" } else { "WacOSRust.Books.Book" };
+pub const CAP_LIVROS: &str = if UNICA { "Software\\SequoiaShell\\Books\\Capabilities" } else { "Software\\WacOS-Rust\\Books\\Capabilities" };
+pub const REG_LIVROS: &str = if UNICA { "WacOS Books" } else { "WacOS (Rust) Books" };
 /// procurar e instalar versões novas pelo GitHub (no beta as releases são do C++: nunca; na única, sim)
 pub const ATUALIZA_PELO_GITHUB: bool = UNICA;
 

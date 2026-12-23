@@ -1248,6 +1248,7 @@ fn general_page(personal: bool) -> Page {
         ("Abrir vídeos no QuickTime Player", "WacOSQuickTime.exe"),
         ("Abrir áudio no Música", "WacOSMusic.exe"),
         ("Abrir texto no TextEdit", "WacOSTextEdit.exe"),
+        ("Abrir livros EPUB nos Livros", "WacOSBooks.exe"),
     ]
     .into_iter()
     .filter_map(|(label, exe)| abrir_com(label, exe))

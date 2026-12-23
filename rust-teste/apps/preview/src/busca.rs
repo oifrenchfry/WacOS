@@ -51,7 +51,7 @@ pub fn pedir(i: usize) {
     if i >= a().pages.len() || a().pages[i].palavras.is_some() || a().pages[i].lendo {
         return;
     }
-    let fonte = if a().pdf { leitor::Fonte::Pdf(a().path.clone()) } else { leitor::Fonte::Imagem(a().img_px.clone(), a().img_w, a().img_h) };
+    let fonte = if a().pdf { leitor::Fonte::Pdf(edicao::arquivo()) } else { leitor::Fonte::Imagem(a().img_px.clone(), a().img_w, a().img_h) };
     let p = &mut a().pages[i];
     p.lendo = true;
     leitor::pedir(leitor::Pedido { gen: a().gen, pagina: i, w: p.w, h: p.h, fonte });
@@ -223,6 +223,10 @@ pub fn copiar() -> bool {
         invalidate();
     }
     true
+}
+/// há texto selecionado
+pub fn selecionado() -> bool {
+    a().texto.sel.is_some()
 }
 pub fn menu(x: i32, y: i32) {
     if !pode() || a().texto.sel.is_none() {

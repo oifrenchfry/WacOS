@@ -2,7 +2,7 @@
 name = "wacos-icloud"
 version = "0.1.0"
 edition = "2021"
-description = "Mail, Pages, Numbers e Keynote: o iCloud.com numa janela do WacOS (WebView2)"
+description = "Mail, Pages, Numbers, Keynote, Buscar e TV: os sites da Apple numa janela do WacOS (WebView2)"
 publish = false
 build = "../../recursos/build.rs"
 
@@ -21,6 +21,14 @@ path = "src/numbers.rs"
 [[bin]]
 name = "WacOSKeynote"
 path = "src/keynote.rs"
+
+[[bin]]
+name = "WacOSTV"
+path = "src/tv.rs"
+
+[[bin]]
+name = "WacOSFindMy"
+path = "src/buscar.rs"
 
 [dependencies]
 comum = { package = "wacos-comum", path = "../../comum" }
