@@ -12,6 +12,7 @@ use comum::windows::core::*;
 use comum::windows::Win32::Foundation::*;
 use comum::windows::Win32::Graphics::Direct2D::Common::*;
 
+use comum::windows::Win32::Globalization::{GetACP, WideCharToMultiByte, WC_NO_BEST_FIT_CHARS};
 use comum::windows::Win32::Graphics::DirectWrite::*;
 use comum::windows::Win32::Storage::FileSystem::*;
 use comum::windows::Win32::System::LibraryLoader::*;
@@ -22,6 +23,8 @@ use comum::windows::Win32::UI::Shell::*;
 use comum::windows::Win32::UI::WindowsAndMessaging::*;
 use comum::*;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(test)]
+use std::os::windows::io::AsRawHandle;
 
 const TBAR: f32 = 40.0;
 const EM_GETMODIFY: u32 = 0x00B8;
@@ -228,6 +231,8 @@ enum TextEncoding {
     #[default]
     Utf8Bom,
     Utf16Le,
+    /// sem BOM e fora do UTF-8: a página de código do Windows (acentos de .txt e .csv antigos)
+    Ansi,
 }
 impl TextEncoding {
     fn detect(prefix: &[u8]) -> Self {
@@ -239,9 +244,16 @@ impl TextEncoding {
             Self::Utf8
         }
     }
+    /// como `detect`, olhando o arquivo inteiro
+    fn of(dados: &[u8]) -> Self {
+        match Self::detect(dados) {
+            Self::Utf8 if std::str::from_utf8(dados).is_err() => Self::Ansi,
+            e => e,
+        }
+    }
     fn bom(self) -> &'static [u8] {
         match self {
-            Self::Utf8 => &[],
+            Self::Utf8 | Self::Ansi => &[],
             Self::Utf8Bom => &[0xef, 0xbb, 0xbf],
             Self::Utf16Le => &[0xff, 0xfe],
         }
@@ -249,9 +261,66 @@ impl TextEncoding {
     fn format(self) -> u32 {
         match self {
             Self::Utf16Le => SF_TEXT | SF_UNICODE,
+            Self::Ansi => SF_TEXT | SF_USECODEPAGE | (ansi_codepage() << 16),
             _ => SF_TEXT | SF_USECODEPAGE | (65001 << 16),
         }
     }
+}
+
+fn ansi_codepage() -> u32 {
+    match unsafe { GetACP() } {
+        65001 => 1252,
+        cp => cp,
+    }
+}
+/// todo o texto existe na página de código? (senão, gravar nela trocaria letras por "?")
+fn fits_ansi(t: &[u16]) -> bool {
+    if t.is_empty() {
+        return true;
+    }
+    let mut trocou = BOOL(0);
+    let n = unsafe { WideCharToMultiByte(ansi_codepage(), WC_NO_BEST_FIT_CHARS, t, None, PCSTR::null(), Some(&mut trocou)) };
+    n > 0 && !trocou.as_bool()
+}
+
+#[test]
+fn non_utf8_text_is_read_as_ansi() {
+    assert_eq!(TextEncoding::of(b"caf\xe9"), TextEncoding::Ansi);
+    assert_eq!(TextEncoding::of("caf\u{e9}".as_bytes()), TextEncoding::Utf8);
+    assert_eq!(TextEncoding::of(&[0xff, 0xfe, 0xe9, 0]), TextEncoding::Utf16Le);
+    assert!(TextEncoding::Ansi.bom().is_empty());
+}
+
+/// o RichEdit de verdade lê e devolve um arquivo ANSI sem trocar nenhum byte
+#[test]
+fn ansi_file_survives_the_rich_edit() {
+    let dir = std::env::temp_dir();
+    let (entrada, saida) = (dir.join(format!("wacos-ansi-{}.txt", std::process::id())), dir.join(format!("wacos-ansi-{}.out", std::process::id())));
+    let original = b"caf\xe9 e a\xe7\xe3o";
+    std::fs::write(&entrada, original).unwrap();
+    let formato = TextEncoding::Ansi.format() as usize;
+    unsafe {
+        let _ = LoadLibraryW(w!("Msftedit.dll"));
+        let e = CreateWindowExW(WINDOW_EX_STYLE(0), MSFTEDIT_CLASS, w!(""), WINDOW_STYLE(ES_MULTILINE as u32), 0, 0, 100, 100, None, None, None, None).unwrap();
+        SendMessageW(e, EM_SETTEXTMODE, WPARAM(TM_PLAINTEXT.0 as usize), LPARAM(0));
+        for (arquivo, msg) in [(&entrada, EM_STREAMIN), (&saida, EM_STREAMOUT)] {
+            let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(arquivo).unwrap();
+            let cb = if msg == EM_STREAMIN { read_cb } else { write_cb };
+            let mut es = EDITSTREAM { dwCookie: f.as_raw_handle() as usize, dwError: 0, pfnCallback: Some(cb) };
+            SendMessageW(e, msg, WPARAM(formato), LPARAM(&mut es as *mut _ as isize));
+            assert_eq!({ es.dwError }, 0);
+        }
+        let mut b = [0u16; 64];
+        let n = GetWindowTextW(e, &mut b) as usize;
+        assert_eq!(String::from_utf16_lossy(&b[..n]), "caf\u{e9} e a\u{e7}\u{e3}o");
+        assert!(fits_ansi(&b[..n]));
+        assert!(!fits_ansi(&"\u{1F600}".encode_utf16().collect::<Vec<_>>()));
+        let _ = DestroyWindow(e);
+    }
+    let gravado = std::fs::read(&saida).unwrap();
+    assert!(gravado.starts_with(original) && gravado[original.len()..].iter().all(|c| *c == b'\r' || *c == b'\n'), "{gravado:?}");
+    let _ = std::fs::remove_file(entrada);
+    let _ = std::fs::remove_file(saida);
 }
 
 #[test]
@@ -271,17 +340,14 @@ fn plain_text_encoding_round_trip() {
 fn load_file(p: &str) -> bool {
     unsafe {
         let w_ = wz(p);
-        let Ok(f) = CreateFileW(pc(&w_), FILE_GENERIC_READ.0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) else { return false };
         let plain = ext_lower(p) != "rtf";
         let mut encoding = TextEncoding::default();
         if plain {
-            let mut prefix = [0u8; 3];
-            let mut n = 0u32;
-            if ReadFile(f, Some(&mut prefix), Some(&mut n), None).is_err() {
-                let _ = CloseHandle(f);
-                return false;
-            }
-            encoding = TextEncoding::detect(&prefix[..n as usize]);
+            let Ok(dados) = std::fs::read(p) else { return false };
+            encoding = TextEncoding::of(&dados);
+        }
+        let Ok(f) = CreateFileW(pc(&w_), FILE_GENERIC_READ.0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) else { return false };
+        if plain {
             // O RichEdit recebe só o conteúdo. O BOM é gravado separadamente ao salvar.
             if SetFilePointer(f, encoding.bom().len() as i32, None, FILE_BEGIN) == u32::MAX {
                 let _ = CloseHandle(f);
@@ -342,7 +408,11 @@ fn save_to(p: &str) -> bool {
             return false;
         };
         let rtf = !plain_document(p);
-        let encoding = a().encoding;
+        let mut encoding = a().encoding;
+        // letra que a página de código não tem (um emoji, digamos): o arquivo passa a UTF-8
+        if !rtf && encoding == TextEncoding::Ansi && !fits_ansi(&edit_text().encode_utf16().collect::<Vec<_>>()) {
+            encoding = TextEncoding::Utf8Bom;
+        }
         let bom = encoding.bom();
         let mut bom_ok = true;
         if !rtf && !bom.is_empty() {
@@ -380,6 +450,9 @@ fn save_to(p: &str) -> bool {
             layout();
         }
         a().path = p.to_string();
+        if !rtf {
+            a().encoding = encoding;
+        }
         send(EM_SETMODIFY, 0, 0);
         SHAddToRecentDocs(SHARD_PATHW.0 as u32, Some(w_.as_ptr() as *const _));
         set_title();
@@ -968,6 +1041,8 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     let _ = DestroyWindow(h);
                 }
             }
+            // sair da conta ou desligar: sem responder, o Windows encerra com o texto por salvar
+            WM_QUERYENDSESSION => return LRESULT(can_close() as isize),
             WM_DESTROY => PostQuitMessage(0),
             _ => return DefWindowProcW(h, m, w_, l),
         }
