@@ -434,7 +434,13 @@ pub fn tela_bloqueada() -> Page {
             "Warning: the DisableLockWorkstation policy is on for this PC, so Windows refuses to lock the screen (Win+L, Apple menu). To turn it off, run in PowerShell as administrator: reg delete \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\" /v DisableLockWorkstation /f",
         ))]));
     }
-    p.groups.push(g(visual_wacos(), "Visual da Tela Bloqueada do WacOS", "Estas opções só mudam a prévia do WacOS (Esc para fechar). O bloqueio do Windows com Win+L não usa estas opções."));
+    // o aviso em cima das opções: a tela que aparece ao bloquear é desenhada por outro programa e não lê nenhuma delas
+    let mut visual = vec![note(&comum::idioma::tr_pick(
+        "Isto é só uma prévia. A tela que aparece quando você bloqueia o computador é outra e não usa estas opções: é a do Windows ou, se a tela do Mac (AuthUX) estiver ligada, a dela.",
+        "This is only a preview. The screen you see when you lock the computer is a different one and does not use these options: it is Windows' own or, if the Mac screen (AuthUX) is turned on, that one.",
+    ))];
+    visual.extend(visual_wacos());
+    p.groups.push(g(visual, &comum::idioma::tr_pick("Prévia da tela bloqueada", "Lock screen preview"), ""));
     let msg = mensagem();
     let tem_msg = !msg.is_empty();
     let mut m = button("Mostrar mensagem quando bloqueado", "Definir…", move || {
