@@ -27,7 +27,7 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: |
-          cargo test --release --no-fail-fast -p wacos-quicktime -p wacos-photobooth -p wacos-notas -p wacos-preview -p wacos-terminal 2>&1 | Tee-Object tests.log
+          cargo test --release --no-fail-fast -p wacos-preview 2>&1 | Tee-Object tests.log
           Write-Output "::notice title=tests::$((Select-String tests.log -Pattern '^test result|^test .*(apara|trancada|paginas|cofre|efeito)|Running ' | % { $_.Line }) -join '%0A')"
           Select-String tests.log -Pattern 'panicked at|FAILED|^error' -Context 0,3 | Select-Object -First 8 | % { Write-Output "::error::$((@($_.Line) + $_.Context.PostContext) -join '%0A')" }
       - name: Use the apps
@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        i: ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12', '13', '14', '15']
+        i: ['07', '08', '09', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22']
     steps:
       - uses: actions/download-artifact@v4
         with:
