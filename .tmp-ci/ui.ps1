@@ -43,7 +43,7 @@ function Click($h, $x, $y) {
 }
 function Keys($k) { [Windows.Forms.SendKeys]::SendWait($k); Sleep2 0.6 }
 function WaitWindow($cls, $sec = 30) {
-  foreach ($i in 1..($sec * 4)) { $h = [W]::FindWindow($cls, $null); if ($h -ne [IntPtr]::Zero) { return $h }; Start-Sleep -Milliseconds 250 }
+  foreach ($i in 1..($sec * 4)) { $h = [W]::FindWindow($cls, [NullString]::Value); if ($h -ne [IntPtr]::Zero) { return $h }; Start-Sleep -Milliseconds 250 }
   return [IntPtr]::Zero
 }
 
@@ -51,6 +51,12 @@ function WaitWindow($cls, $sec = 30) {
 $pw = 'Wacos-Teste26'
 net user $env:USERNAME $pw | Out-Null
 Check 'account password set' ($LASTEXITCODE -eq 0)
+function RoundTrip { try { $c = [Security.Cryptography.ProtectedData]::Protect([byte[]](1,2,3), $null, 'CurrentUser'); ([Security.Cryptography.ProtectedData]::Unprotect($c, $null, 'CurrentUser')).Length -eq 3 } catch { $false } }
+if (-not (RoundTrip)) {
+  Write-Output "::notice::DPAPI broke after the password reset; making a new master key"
+  Remove-Item "$env:APPDATA\Microsoft\Protect\S-*" -Recurse -Force
+}
+Check 'DPAPI works after the password reset' (RoundTrip)
 
 # seed the vault the way Safari stores it
 $dir = "$env:APPDATA\Shell\Safari"; New-Item -ItemType Directory -Force $dir | Out-Null
@@ -128,7 +134,7 @@ Sleep2 8
 Shot '11-document'
 Cdp "window.open('https://example.com/', '_blank'); 'ok'" | Out-Null
 Sleep2 6
-$count = 0; $c = [IntPtr]::Zero; while (($c = [W]::FindWindowEx([IntPtr]::Zero, $c, 'WacOSiCloudDocumento', $null)) -ne [IntPtr]::Zero) { $count++ }
+$count = 0; $c = [IntPtr]::Zero; while (($c = [W]::FindWindowEx([IntPtr]::Zero, $c, 'WacOSiCloudDocumento', [NullString]::Value)) -ne [IntPtr]::Zero) { $count++ }
 Check 'outside popup does not open inside the app' ($count -eq 1) "windows=$count"
 Check 'outside popup goes to the default browser' ($null -ne (Get-Process msedge, chrome, firefox -ErrorAction SilentlyContinue))
 Cdp "location.href = 'https://example.org/'; 'ok'" | Out-Null

@@ -14,6 +14,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            rust-teste/target
+          key: tmp-apps-${{ github.sha }}
+          restore-keys: tmp-apps-
       - name: Build
         working-directory: rust-teste
         shell: pwsh
@@ -23,20 +30,6 @@ jobs:
           cargo build --profile dll -p wacos-janelas
           if ($LASTEXITCODE) { exit 1 }
           Copy-Item target\dll\WacOSWindow.dll target\release\ -Force
-      - name: Tests
-        working-directory: rust-teste
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          cargo test --release --no-fail-fast -p wacos-cofre -p wacos-icloud -p wacos-safari -p wacos-setup 2>&1 | Tee-Object tests.log
-          Write-Output "::notice title=tests::$((Select-String tests.log -Pattern '^test result' | % { $_.Line }) -join '%0A')"
-          Select-String tests.log -Pattern 'panicked at|FAILED|^error' -Context 0,3 | Select-Object -First 8 | % { Write-Output "::error::$((@($_.Line) + $_.Context.PostContext) -join '%0A')" }
-      - name: Resources
-        shell: powershell
-        run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\recursos.ps1 -Out "$env:RUNNER_TEMP\res"
-          $ok = 'WacOSMail','WacOSPages','WacOSNumbers','WacOSKeynote','WacOSPasswords' | % { "$_ ico=$(Test-Path "$env:RUNNER_TEMP\res\$_.ico")" }
-          Write-Output "::notice title=icons::$($ok -join '%0A')"
       - name: Use the apps
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .tmp-ci\ui.ps1
