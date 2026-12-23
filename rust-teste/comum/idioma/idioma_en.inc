@@ -1,5 +1,23 @@
 // Traduções que entraram no main depois do ponto do porte (4d4a898..88055ba), lidas pelo build.rs junto com src/comum
 // textos que ainda apareciam em português (Ajustes, Finder, Time Machine e voz)
+// Finder: nomes sugeridos
+{ L"Sugeridos", L"Suggested" },
+{ L"Foto", L"Photo" },
+{ L"Vídeo", L"Video" },
+{ L"Sugerir Nomes de Arquivo", L"Suggest File Names" },
+// Fotos: Memórias e Mapa
+{ L"Memórias", L"Memories" },
+{ L"Mapa", L"Map" },
+{ L"Neste Dia", L"On This Day" },
+{ L"Mostrar Fotos", L"Show Photos" },
+{ L"Ainda não há memórias. Elas aparecem quando há fotos de passeios, meses ou anos anteriores.", L"No memories yet. They appear once there are photos from trips, past months or past years." },
+{ L"Lendo os locais das fotos…", L"Reading photo locations…" },
+{ L"Nenhuma foto com localização", L"No photos with a location" },
+{ L"Fotos deste lugar", L"Photos from this place" },
+// Gravação da tela com som
+{ L"Som da Gravação", L"Recording Sound" },
+{ L"Som do Computador", L"Computer Sound" },
+{ L"O vídeo foi salvo, mas o Windows não deixou gravar o som pedido. Verifique o dispositivo de som e o acesso ao microfone.", L"The video was saved, but Windows did not allow the requested sound to be recorded. Check the sound device and microphone access." },
 // Terminal: painel dividido e perfis
 { L"Dividir Painel", L"Split Pane" },
 { L"Fechar Painel Dividido", L"Close Split Pane" },

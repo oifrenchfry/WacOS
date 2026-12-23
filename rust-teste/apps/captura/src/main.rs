@@ -9,6 +9,8 @@
 
 mod gravacao;
 mod gravar;
+mod mistura;
+mod som;
 
 use std::ffi::c_void;
 
@@ -59,13 +61,16 @@ struct Cfg {
     thumb: bool,
     remember: bool,
     pointer: bool,
+    /// gravação da tela: o som do computador e o do microfone
+    som: bool,
+    microfone: bool,
     copiar: bool,
     has_sel: bool,
     sel: RECT,
 }
 impl Default for Cfg {
     fn default() -> Self {
-        Cfg { dest: 3, other: String::new(), timer: 0, mode: 2, thumb: true, remember: true, pointer: false, copiar: true, has_sel: false, sel: RECT::default() }
+        Cfg { dest: 3, other: String::new(), timer: 0, mode: 2, thumb: true, remember: true, pointer: false, som: false, microfone: false, copiar: true, has_sel: false, sel: RECT::default() }
     }
 }
 fn load_cfg() -> Cfg {
@@ -85,6 +90,8 @@ fn load_cfg() -> Cfg {
             "miniatura" => c.thumb = n != 0,
             "lembrar" => c.remember = n != 0,
             "ponteiro" => c.pointer = n != 0,
+            "som" => c.som = n != 0,
+            "microfone" => c.microfone = n != 0,
             "copiar" => c.copiar = n != 0,
             "selecao" => {
                 let p: Vec<i32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
@@ -112,6 +119,8 @@ fn save_cfg() {
         format!("miniatura={}", b(c.thumb)),
         format!("lembrar={}", b(c.remember)),
         format!("ponteiro={}", b(c.pointer)),
+        format!("som={}", b(c.som)),
+        format!("microfone={}", b(c.microfone)),
         format!("copiar={}", b(c.copiar)),
     ];
     if c.has_sel {
@@ -1815,6 +1824,14 @@ fn show_options() {
         Item::new(tr("Mostrar Ponteiro do Mouse"), 303).checked(c.pointer),
         Item::new(tr("Copiar Também para a Área de Transferência"), 304).checked(c.copiar),
     ]);
+    if ss().gravar {
+        items.extend([
+            Item::sep(),
+            Item::new(tr("Som da Gravação"), 0).disabled(true),
+            Item::new(tr("Microfone"), 305).checked(c.microfone),
+            Item::new(tr("Som do Computador"), 306).checked(c.som),
+        ]);
+    }
     let o = &a().ov[ss().bar_ov];
     let oh = o.h;
     // abre para cima do botão, centrado nele, como no Mac (para baixo saía da tela: a barra fica no pé dela)
@@ -1856,6 +1873,8 @@ fn show_options() {
         302 => cfg.remember = !cfg.remember,
         303 => cfg.pointer = !cfg.pointer,
         304 => cfg.copiar = !cfg.copiar,
+        305 => cfg.microfone = !cfg.microfone,
+        306 => cfg.som = !cfg.som,
         _ => {}
     }
     if id > 0 {
