@@ -55,6 +55,8 @@ const CLASSE_CTL: &str = "SequoiaMesaControle";
 const WM_PD_ESTADO: u32 = WM_APP + 4;
 /// Shell -> motor: a mesa mexeu (as janelas voltam para baixo dela)
 const WM_PD_MESA: u32 = WM_APP + 3;
+/// Shell -> motor: wParam = os monitores cobertos (um bit por monitor)
+const WM_PD_TELAS: u32 = WM_APP + 5;
 /// Shell -> motor (WM_COPYDATA): o som mudou ("1"/"0")
 const K_SOM: usize = 1;
 /// motor -> Shell (WM_COPYDATA, dwData = tipo | geração << 8)
@@ -208,7 +210,13 @@ pub fn recebido(dw: usize, texto: &str) -> bool {
         }
         K_PARADO => {
             if !texto.is_empty() {
+                // o mesmo arquivo pode ter sido regravado: a data nova vale já, sem esperar o cache de 5 s da mesa
+                crate::mesa::papel_regravado(texto);
+                let mesmo = *PARADO.lock().unwrap() == texto;
                 definir_parado(texto);
+                if mesmo {
+                    crate::mesa::papel_din_mudou(false);
+                }
             }
         }
         K_JANELAS => crate::mesa::papel_din_janelas(texto.split(',').filter_map(|x| x.trim().parse().ok()).collect()),
@@ -277,11 +285,16 @@ impl MotorCfg {
 /// os pedidos do Shell que a janela de mensagens do motor recebeu
 static PEDIDO_ESTADO: AtomicU32 = AtomicU32::new(u32::MAX);
 static PEDIDO_MESA: AtomicBool = AtomicBool::new(false);
+static PEDIDO_TELAS: AtomicU32 = AtomicU32::new(0);
 static PEDIDO_SOM: AtomicU32 = AtomicU32::new(u32::MAX);
 unsafe extern "system" fn motor_msg_proc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_PD_ESTADO => {
             PEDIDO_ESTADO.store(wp.0 as u32, Ordering::Relaxed);
+            LRESULT(0)
+        }
+        WM_PD_TELAS => {
+            PEDIDO_TELAS.store(wp.0 as u32, Ordering::Relaxed);
             LRESULT(0)
         }
         WM_PD_MESA => {
@@ -378,6 +391,7 @@ pub fn motor_processo(args: &[String]) -> i32 {
             2 => break,
             _ => {}
         }
+        m.cobertas(PEDIDO_TELAS.load(Ordering::Relaxed));
         m.passo();
     }
     m.dormir();
@@ -417,6 +431,8 @@ pub fn heic_processo(args: &[String]) -> i32 {
 #[derive(Clone, PartialEq, Debug, Default)]
 struct Config {
     caminho: String,
+    /// muda a cada escolha no Ajustes (escolher o mesmo arquivo de novo tenta outra vez)
+    escolha: String,
     som: bool,
     pausar_cobertura: bool,
     pausar_economia: bool,
@@ -443,6 +459,9 @@ struct Ctrl {
     ultimo_desejado: Option<Estado>,
     /// o motor caiu (código que não é 0 nem 2): na 3ª vez seguida desiste até trocar de papel
     quedas: u32,
+    /// o arquivo não foi achado (unidade ainda não pronta no login): quando tentar de novo e quantas vezes já tentou
+    tentar_em: Option<Instant>,
+    tentativas: u32,
 }
 static CTRL: Global<Option<Ctrl>> = Global::new(None);
 static HEIC_META: Mutex<Option<(u32, fmt::Heic)>> = Mutex::new(None);
@@ -468,12 +487,15 @@ fn ctrl() -> &'static mut Ctrl {
         heic_gerando: false,
         ultimo_desejado: None,
         quedas: 0,
+        tentar_em: None,
+        tentativas: 0,
     })
 }
 fn ler_config() -> Config {
     let num = |k: &str| shell::setting(k, "").trim().replace(',', ".").parse::<f64>().ok();
     Config {
         caminho: shell::setting("papel_dinamico", "").trim().to_string(),
+        escolha: shell::setting("papel_dinamico_escolha", ""),
         som: shell::setting("papel_dinamico_som", "0") == "1",
         pausar_cobertura: shell::setting("papel_dinamico_pausar_cobertura", "1") != "0",
         pausar_economia: shell::setting("papel_dinamico_pausar_economia", "1") != "0",
@@ -504,7 +526,12 @@ fn aplicar_config(c: Config) {
         return;
     }
     let antes = st.cfg.replace(c.clone()).unwrap_or_default();
-    if antes.caminho != c.caminho {
+    let de_novo = antes.escolha != c.escolha && st.falhou;
+    if antes.caminho != c.caminho || de_novo {
+        if antes.caminho != c.caminho {
+            st.tentativas = 0;
+        }
+        st.tentar_em = None;
         // outro papel (ou desligado): o motor antigo sai, a mesa volta a ser opaca antes dele sumir
         GERACAO.fetch_add(1, Ordering::Relaxed);
         if MOSTRANDO.swap(false, Ordering::Relaxed) {
@@ -562,6 +589,11 @@ fn aplicar_config(c: Config) {
                     log!("papel dinâmico: não deu para usar \"{}\": {e}", c.caminho);
                     st.falhou = true;
                     definir_parado("");
+                    // 2, 4, 8, 16, 32 e 60 s (o Google Drive e unidades de rede demoram a aparecer no login)
+                    if st.tentativas < 6 {
+                        st.tentar_em = Some(Instant::now() + Duration::from_secs((2u64 << st.tentativas).min(60)));
+                        st.tentativas += 1;
+                    }
                 }
             }
         }
@@ -724,10 +756,10 @@ unsafe extern "system" fn tique_timer(_: HWND, _: u32, _: usize, _: u32) {
     tique();
 }
 /// o que o papel deve fazer agora
-fn desejado(c: &Config, falhou: bool) -> Estado {
+fn desejado(c: &Config, falhou: bool, coberta: bool) -> Estado {
     if falhou || c.pausado || (c.pausar_economia && crate::leve::economia()) {
         Estado::Dormindo
-    } else if (c.pausar_cobertura && (crate::jogo::vidro_pausado() || (coberta() && !crate::revelar::active()))) || crate::leve::tela_apagada() {
+    } else if (c.pausar_cobertura && (crate::jogo::vidro_pausado() || (coberta && !crate::revelar::active()))) || crate::leve::tela_apagada() {
         Estado::Pausado
     } else {
         Estado::Tocando
@@ -762,6 +794,21 @@ pub fn tique() {
             crate::mesa::papel_din_janelas(Vec::new());
         }
     }
+    if !c.caminho.is_empty() && tipo.is_none() {
+        if let Some(t) = st.tentar_em {
+            if Instant::now() >= t {
+                st.tentar_em = None;
+                // como se o mesmo papel tivesse sido escolhido de novo (a contagem de tentativas continua)
+                if let Some(x) = st.cfg.as_mut() {
+                    x.escolha.push('*');
+                }
+                aplicar_config(c);
+            } else {
+                ajustar_timer(2000);
+            }
+            return;
+        }
+    }
     if c.caminho.is_empty() || tipo.is_none() {
         ajustar_timer(0);
         return;
@@ -775,7 +822,9 @@ pub fn tique() {
         ajustar_timer(0);
         return;
     }
-    let d = desejado(&c, st.falhou);
+    // uma conferência só por tique: serve para pausar e para não desenhar nos monitores cobertos
+    let cob = if c.pausar_cobertura && !c.pausado && !st.falhou { cobertas() } else { Vec::new() };
+    let d = desejado(&c, st.falhou, !cob.is_empty() && cob.iter().all(|&x| x));
     if st.ultimo_desejado != Some(d) {
         log!("papel dinâmico: {}", match d {
             Estado::Tocando => "tocar",
@@ -813,6 +862,15 @@ pub fn tique() {
         Estado::Dormindo => {
             if st.filho.is_some() && st.enviado != Estado::Dormindo && enviar_estado(Estado::Dormindo) {
                 st.enviado = Estado::Dormindo;
+            }
+        }
+    }
+    if d == Estado::Tocando && st.filho.is_some() {
+        let mascara = if !crate::revelar::active() { cob.iter().take(32).enumerate().fold(0usize, |m, (i, &c)| m | (c as usize) << i) } else { 0 };
+        let h = janela_motor();
+        if !h.0.is_null() {
+            unsafe {
+                let _ = PostMessageW(h, WM_PD_TELAS, WPARAM(mascara), LPARAM(0));
             }
         }
     }
@@ -878,11 +936,11 @@ pub fn mesa_vai_aparecer() {
 }
 
 // ------------------------------------------------------------------ cobertura
-/// a mesa está coberta? Junta as janelas de cima (até a mesa) e mede quanto de cada monitor sobra à vista
-fn coberta() -> bool {
+/// cada monitor está coberto? Junta as janelas de cima (até a mesa) e mede quanto de cada monitor sobra à vista
+fn cobertas() -> Vec<bool> {
     let mons = Motor::monitores();
     if mons.is_empty() {
-        return false;
+        return Vec::new();
     }
     struct Cx {
         me: u32,
@@ -930,15 +988,12 @@ fn coberta() -> bool {
     unsafe {
         let mut cx = Cx { me: GetCurrentProcessId(), teste: TESTE.lock().unwrap().is_some(), cob: CreateRectRgn(0, 0, 0, 0), tmp: CreateRectRgn(0, 0, 0, 0) };
         let _ = EnumWindows(Some(cb), LPARAM(&mut cx as *mut _ as isize));
-        let mut todas = true;
+        let mut todas = Vec::new();
         for m in &mons {
             let _ = SetRectRgn(cx.tmp, m.left, m.top, m.right, m.bottom);
             CombineRgn(cx.tmp, cx.tmp, cx.cob, RGN_DIFF);
             let area_mon = ((m.right - m.left) as f64 * (m.bottom - m.top) as f64).max(1.0);
-            if area_regiao(cx.tmp) / area_mon >= COBERTA_FRACAO {
-                todas = false;
-                break;
-            }
+            todas.push(area_regiao(cx.tmp) / area_mon < COBERTA_FRACAO);
         }
         let _ = DeleteObject(cx.cob);
         let _ = DeleteObject(cx.tmp);
@@ -1020,7 +1075,7 @@ pub fn teste(caminho: &str, saida: &str) -> i32 {
         t0.elapsed().as_millis()
     };
     // dentro da tela as janelas de verdade cobrem a área de teste: a pausa por cobertura não vale
-    let base = Config { caminho: caminho.to_string(), som: false, pausar_cobertura: x0 < 0, pausar_economia: false, pausado: false, escuro: false, lat: -23.5, lon: -46.6 };
+    let base = Config { caminho: caminho.to_string(), escolha: String::new(), som: false, pausar_cobertura: x0 < 0, pausar_economia: false, pausado: false, escuro: false, lat: -23.5, lon: -46.6 };
     aplicar_config(base.clone());
     let Some(tipo) = ctrl().fonte.as_ref().map(|f| f.tipo) else {
         anota!("FALHA: formato não reconhecido: {caminho}");
