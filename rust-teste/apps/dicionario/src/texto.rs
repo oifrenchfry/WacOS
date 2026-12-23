@@ -117,11 +117,10 @@ pub fn definicoes(json: &str, palavra: &str, preferida: &str) -> Option<Vec<Bloc
                 }
                 n += 1;
                 itens.push((Estilo::Definicao, format!("{n}  {t}")));
-                for e in d["examples"].as_array().into_iter().flatten().take(2) {
-                    let e = sem_html(e.as_str().unwrap_or_default());
-                    if !e.is_empty() {
-                        itens.push((Estilo::Exemplo, e));
-                    }
+                // o campo também traz listas de palavras relacionadas e rótulos soltos ("apple:"): não são frases
+                let exemplos = d["examples"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|h| !h.contains("<li"));
+                for e in exemplos.map(sem_html).filter(|e| !e.is_empty() && !e.ends_with(':')).take(2) {
+                    itens.push((Estilo::Exemplo, e));
                 }
                 if n >= 12 {
                     break;
@@ -174,7 +173,7 @@ mod testes {
     #[test]
     fn definicoes_na_ordem_da_lingua() {
         let j = r#"{"fr":[{"partOfSpeech":"Noun","language":"French","definitions":[{"definition":"x"}]}],
-                    "en":[{"partOfSpeech":"Noun","language":"English","definitions":[{"definition":"<b>A</b> fruit","examples":["An <i>apple</i>"]},{"definition":""}]}]}"#;
+                    "en":[{"partOfSpeech":"Noun","language":"English","definitions":[{"definition":"<b>A</b> fruit","examples":["<ul><li>rose apple</li></ul>","apple:","An <i>apple</i>"]},{"definition":""}]}]}"#;
         let b = definicoes(j, "apple", "pt").unwrap();
         assert_eq!(b[0], (Estilo::Titulo, "apple".into()));
         assert_eq!(b[1], (Estilo::Secao, "English".into()));
