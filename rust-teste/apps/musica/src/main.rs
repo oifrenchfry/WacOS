@@ -1,7 +1,10 @@
 //! Música (src\musica\main.cpp): a pasta Música do usuário (Recentes, Artistas, Álbuns, Músicas) tocada pelo
 //! MediaPlayer do Windows (WinRT), com o "Tocando Agora" preenchido (nome, artista e capa).
 //! No modo --foto não procura outra janela aberta nem toca nada.
+//! Playlists (comum::listas guarda; playlist_ui.rs põe na barra lateral e nos menus).
 #![windows_subsystem = "windows"]
+
+mod playlist_ui;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -83,6 +86,12 @@ struct App {
     sort_by: i32,
     hits: Vec<Hit>,
     smtc_gen: std::sync::Arc<std::sync::atomic::AtomicI32>,
+    playlists: Vec<comum::listas::Lista>,
+    /// a playlist aberta (view 4)
+    pl: usize,
+    /// de cada linha, a posição dela na playlist
+    row_pos: Vec<usize>,
+    side_scroll: f32,
     tf: HashMap<&'static str, IDWriteTextFormat>,
 }
 static A: Global<Option<App>> = Global::new(None);
@@ -384,6 +393,11 @@ fn artists() -> Vec<String> {
     a().songs.iter().filter(|s| matches(&s.artist)).map(|s| s.artist.clone()).collect::<BTreeSet<_>>().into_iter().collect()
 }
 fn build_rows() {
+    if a().view == 4 {
+        playlist_ui::linhas();
+        return;
+    }
+    a().row_pos.clear();
     let a = a();
     let mut rows: Vec<usize> = (0..a.songs.len())
         .filter(|&i| {
@@ -416,7 +430,9 @@ fn build_rows() {
     a.rows = rows;
 }
 fn view_title(i: usize) -> String {
-    if i == 3 {
+    if i == 4 {
+        a().playlists.get(a().pl).map(|p| p.name.clone()).unwrap_or_default()
+    } else if i == 3 {
         tr_pick("Músicas", "Songs")
     } else {
         tr(TITLES[i])
@@ -439,6 +455,7 @@ fn paint_side_golden(sz: (f32, f32), dark: bool, text_c: Cor, gray: Cor, pink: C
         text(&view_title(i), tf(if on { "sideb" } else { "side" }), rf(55.0, r.top, r.right - 6.0, r.bottom), text_c);
         hit(1, i as i32, r);
     }
+    playlist_ui::pintar_lateral(sz.1, true, dark, text_c, gray, pink);
 }
 /// semaforos_direita=1 (Ajustes > Experimental > Botões da janela à direita): a WacOSWindow.dll põe os três botões no
 /// canto DIREITO da barra unificada, nos primeiros 84 pt. O que a barra ancora à direita recua essa faixa
@@ -637,6 +654,9 @@ fn paint() {
             y += 46.0;
         }
     } else {
+        if view == 4 {
+            y += playlist_ui::pintar_resumo(rf(x, y, w_, y + 20.0), gray);
+        }
         let ct = x + 30.0;
         let ca = x + (w_ - x) * 0.45;
         let cb = x + (w_ - x) * 0.68;
@@ -673,7 +693,14 @@ fn paint() {
             y += rowh;
         }
         if rows.is_empty() {
-            text(&if a().scanning { tr("Lendo a biblioteca…") } else { tr("Nenhuma música na pasta Música.") }, tf("row"), rf(sb, tb + 80.0, sz.width, tb + 160.0), gray);
+            let vazio = if a().scanning {
+                tr("Lendo a biblioteca…")
+            } else if view == 4 {
+                tr("Clique com o botão direito numa música para adicioná-la a esta playlist.")
+            } else {
+                tr("Nenhuma música na pasta Música.")
+            };
+            text(&vazio, tf("row"), rf(sb + 20.0, tb + 80.0, sz.width - 20.0, tb + 160.0), gray);
         }
     }
     // a altura do conteúdo (o fim da rolagem): a roda usa para o elástico do fim
@@ -697,6 +724,7 @@ fn paint() {
         text(&view_title(i), tf("side"), rf(r.left + 34.0, r.top, r.right, r.bottom), text_c);
         hit(1, i as i32, r);
     }
+    playlist_ui::pintar_lateral(sz.height, false, dark, text_c, gray, pink);
     fill(rf(0.0, 0.0, sz.width, tb), if dark { rgb(44, 44, 46, 1.0) } else { rgb(246, 246, 248, 1.0) }, 0.0);
     fill(rf(0.0, tb - 1.0, sz.width, tb), if dark { rgb(0, 0, 0, 0.5) } else { rgb(0, 0, 0, 0.1) }, 0.0);
     let cy = tb / 2.0;
@@ -792,6 +820,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 a().songs = nv;
                 a().queue = qp.iter().filter_map(|p| a().songs.iter().position(|s| s.path.eq_ignore_ascii_case(p))).collect();
                 a().scanning = false;
+                playlist_ui::completar();
                 build_rows();
                 invalidate();
                 return LRESULT(0);
@@ -832,13 +861,32 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 let _ = SetForegroundWindow(h);
                 return LRESULT(1);
             }
+            WM_CTLCOLOREDIT => return field_colors(comum::windows::Win32::Graphics::Gdi::HDC(w_.0 as *mut _), if dark() { colorref(44, 44, 46) } else { colorref(255, 255, 255) }),
+            // o campo de nome perdeu o foco
+            0x804D /* WM_APP + 77 */ => {
+                field_close();
+                return LRESULT(0);
+            }
+            WM_RBUTTONUP => {
+                playlist_ui::fim_do_nome();
+                let s_ = sc();
+                playlist_ui::menu(h, get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_, to_screen(h, get_x_lparam(l), get_y_lparam(l)));
+                return LRESULT(0);
+            }
             WM_MOUSEWHEEL => {
+                let mut p = POINT { x: get_x_lparam(l), y: get_y_lparam(l) };
+                let _ = comum::windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut p);
+                if (p.x as f32 / sc()) < a().sb {
+                    playlist_ui::rolar(-wheel_delta(w_) / 120.0 * 48.0);
+                    return LRESULT(0);
+                }
                 // rolagem com mola e elástico em cima (Animações líquidas); o fim é limitado no desenho
                 comum::liquido::rolar_campo(&mut a().scroll, -wheel_delta(w_) / 120.0 * 80.0, ROLAGEM_MAX.with(|m| m.get()), h);
                 invalidate();
                 return LRESULT(0);
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                playlist_ui::fim_do_nome();
                 let s_ = sc();
                 let (x, y) = (get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
                 let dbl = m == WM_LBUTTONDBLCLK;
@@ -929,6 +977,11 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                             3 => next(1),
                             _ => a.repeat = (a.repeat + 1) % 3,
                         },
+                        30 => {
+                            playlist_ui::nova(&[]);
+                            return LRESULT(0);
+                        }
+                        31 => playlist_ui::abrir(ht.arg as usize),
                         6 | 7 => {
                             a.drag = ht.kind;
                             SetCapture(h);
@@ -956,7 +1009,8 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_KEYDOWN => {
                 let ctrl = key_down(VK_CONTROL.0);
                 let k = w_.0 as u16;
-                if k == VK_SPACE.0 {
+                if playlist_ui::tecla(ctrl, k) {
+                } else if k == VK_SPACE.0 {
                     toggle();
                 } else if ctrl && k == VK_RIGHT.0 {
                     next(1);
@@ -1015,8 +1069,12 @@ fn main() {
         std::process::exit(1);
     }
     *A.get() = Some(App { sb: 200.0, tb: 70.0, rowh: 28.0, scanning: true, view: 3, sel_row: -1, pos: -1, volume: 0.8, ..Default::default() });
+    a().playlists = comum::listas::carregar(playlist_ui::ARQUIVO);
     if let Some(v) = arg_valor("--visao") {
         a().view = v.parse().unwrap_or(3);
+        if a().view == 4 && a().playlists.is_empty() {
+            a().view = 3;
+        }
     }
     let disp = if has_font("SF Pro Display") { "SF Pro Display".to_string() } else { family() };
     let ic = icon_family();

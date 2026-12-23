@@ -2,8 +2,11 @@
 //! pseudoconsole (ConPTY). A saída VT (cores, cursor, apagar, rolar) vai para uma grade de células desenhada com
 //! Direct2D. Barra de título do Mac com a pastinha azul e "Pasta — shell — 80×24" (a pasta vem do OSC 9;9).
 //!   --cmd, --pasta X, --executar F.ps1 (como o C++)
+//!   Abas (abas.rs): Ctrl+Shift+T abre, Ctrl+Shift+W fecha, Ctrl+Tab troca. --foto --abas mostra duas.
 //!   --foto saida.png: abre o shell sem mostrar a janela, roda um comando de exemplo, salva a foto e fecha.
 #![windows_subsystem = "windows"]
+
+mod abas;
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -421,12 +424,18 @@ struct App {
     proc_: HANDLE,
     high: u16,
     foto: Option<String>,
+    /// as abas; os campos acima são os da aba da frente (abas[atual] fica vazia enquanto isso)
+    abas: Vec<abas::Aba>,
+    atual: usize,
+    proximo_id: u32,
+    alvo: abas::Alvo,
 }
 static A: Global<Option<App>> = Global::new(None);
 fn a() -> &'static mut App {
     A.get().as_mut().unwrap()
 }
-static OUT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+/// saída ainda não lida, por aba (o número que start_shell recebeu)
+static OUT: Mutex<Vec<(u32, Vec<u8>)>> = Mutex::new(Vec::new());
 static OUT_POSTED: AtomicBool = AtomicBool::new(false);
 static JANELA: AtomicIsize = AtomicIsize::new(0);
 // o próximo WM_CHAR é de um atalho Ctrl+letra que o Terminal já tratou (issue #300: o 0x16 do Ctrl+V ia ao PSReadLine,
@@ -811,7 +820,7 @@ fn send(s: &[u8]) {
         }
     }
 }
-fn start_shell(start_dir: &str, cols: i32, rows: i32) -> bool {
+fn start_shell(start_dir: &str, cols: i32, rows: i32, id: u32) -> bool {
     unsafe {
         let (mut in_read, mut in_write, mut out_read, mut out_write) = (HANDLE::default(), HANDLE::default(), HANDLE::default(), HANDLE::default());
         if CreatePipe(&mut in_read, &mut in_write, None, 0).is_err() || CreatePipe(&mut out_read, &mut out_write, None, 0).is_err() {
@@ -894,17 +903,30 @@ fn start_shell(start_dir: &str, cols: i32, rows: i32) -> bool {
                 if ReadFile(h, Some(&mut buf), Some(&mut n), None).is_err() || n == 0 {
                     break;
                 }
-                OUT.lock().unwrap().extend_from_slice(&buf[..n as usize]);
+                {
+                    let mut o = OUT.lock().unwrap();
+                    match o.last_mut() {
+                        Some((i, v)) if *i == id => v.extend_from_slice(&buf[..n as usize]),
+                        _ => o.push((id, buf[..n as usize].to_vec())),
+                    }
+                }
                 if !OUT_POSTED.swap(true, Ordering::SeqCst) {
                     let _ = PostMessageW(janela(), WM_TERM_OUTPUT, WPARAM(0), LPARAM(0));
                 }
             }
+            let _ = CloseHandle(h);
         });
-        let pr = pi.hProcess.0 as isize;
-        std::thread::spawn(move || {
-            WaitForSingleObject(HANDLE(pr as *mut c_void), INFINITE);
-            let _ = PostMessageW(janela(), WM_TERM_EXIT, WPARAM(0), LPARAM(0));
-        });
+        // a thread espera numa cópia do handle: fechar a aba fecha o dela sem esperar por esta
+        let mut copia = HANDLE::default();
+        if DuplicateHandle(GetCurrentProcess(), pi.hProcess, GetCurrentProcess(), &mut copia, 0, FALSE, DUPLICATE_SAME_ACCESS).is_ok() {
+            let pr = copia.0 as isize;
+            std::thread::spawn(move || {
+                let p = HANDLE(pr as *mut c_void);
+                WaitForSingleObject(p, INFINITE);
+                let _ = CloseHandle(p);
+                let _ = PostMessageW(janela(), WM_TERM_EXIT, WPARAM(id as usize), LPARAM(0));
+            });
+        }
         true
     }
 }
@@ -958,7 +980,7 @@ fn cols_for(wd: f32) -> i32 {
     20.max(((wd - 2.0 * PAD_X - 6.0) / a().cw) as i32)
 }
 fn rows_for(h: f32) -> i32 {
-    5.max(((h - TITLE_H - 2.0 * PAD_Y) / a().ch) as i32)
+    5.max(((h - abas::topo() - 2.0 * PAD_Y) / a().ch) as i32)
 }
 fn title_text() -> String {
     let mut dir = a().scr.cwd.clone();
@@ -1124,8 +1146,9 @@ unsafe fn render_into(rt: &ID2D1RenderTarget) {
     // ---- texto
     let hist = hist_count();
     let first = hist - a().view;
-    let (x0, y0) = (PAD_X, TITLE_H + PAD_Y);
-    rt.PushAxisAlignedClip(&rf(0.0, TITLE_H, sw, sh), D2D1_ANTIALIAS_MODE_ALIASED);
+    let topo = abas::topo();
+    let (x0, y0) = (PAD_X, topo + PAD_Y);
+    rt.PushAxisAlignedClip(&rf(0.0, topo, sw, sh), D2D1_ANTIALIAS_MODE_ALIASED);
     let (rows, cols) = (a().scr.rows, a().scr.cols);
     for r in 0..rows {
         let Some(l) = line_at(first + r) else { continue };
@@ -1221,10 +1244,10 @@ unsafe fn render_into(rt: &ID2D1RenderTarget) {
     }
     // barra de rolagem fina enquanto olha o histórico
     if a().view > 0 && hist > 0 {
-        let h = sh - TITLE_H;
+        let h = sh - topo;
         let total = (hist + rows) as f32;
         let th = (h * rows as f32 / total).max(24.0);
-        let ty = TITLE_H + (h - th) * (1.0 - a().view as f32 / hist as f32);
+        let ty = topo + (h - th) * (1.0 - a().view as f32 / hist as f32);
         br.SetColor(&col(1.0, 1.0, 1.0, 0.35));
         rt.FillRoundedRectangle(&rr(rf(sw - 9.0, ty + 2.0, sw - 3.0, ty + th - 2.0), 3.0, 3.0), &br);
     }
@@ -1290,6 +1313,7 @@ unsafe fn render_into(rt: &ID2D1RenderTarget) {
     }
     br.SetColor(&col(1.0, 1.0, 1.0, if active { 0.72 } else { 0.40 }));
     rt.DrawText(&w(&t), &a().tf_title, &rf(tx, 0.0, sw - 10.0, TITLE_H), &br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    abas::desenhar(rt, &br, sw);
 }
 fn render() {
     unsafe {
@@ -1361,7 +1385,7 @@ fn apply_size() {
 // ---- seleção, copiar e colar
 fn cell_at(px: i32, py: i32) -> POINT {
     let s = scale();
-    let (x, y) = (px as f32 / s - PAD_X, py as f32 / s - TITLE_H - PAD_Y);
+    let (x, y) = (px as f32 / s - PAD_X, py as f32 / s - abas::topo() - PAD_Y);
     let c = ((x / a().cw).round() as i32).clamp(0, a().scr.cols);
     let r = ((y / a().ch).floor() as i32).clamp(0, a().scr.rows - 1);
     POINT { x: c, y: hist_count() - a().view + r }
@@ -1372,7 +1396,7 @@ unsafe fn mouse_report(button: u8, px: i32, py: i32, press: bool) -> bool {
         return false;
     }
     let s = scale();
-    let (x, y) = (px as f32 / s - PAD_X, py as f32 / s - TITLE_H - PAD_Y);
+    let (x, y) = (px as f32 / s - PAD_X, py as f32 / s - abas::topo() - PAD_Y);
     let col = ((x / a().cw).floor() as i32).clamp(0, a().scr.cols - 1);
     let row = ((y / a().ch).floor() as i32).clamp(0, a().scr.rows - 1);
     let mut b = button as i32;
@@ -1468,6 +1492,9 @@ fn context_menu(screen: POINT) {
             Item::sep(),
             Item::new(tr("Limpar Rolagem"), 4).shortcut("Ctrl+K"),
             Item::sep(),
+            Item::new(tr("Nova Aba"), 8).shortcut("Ctrl+Shift+T"),
+            Item::new(tr("Fechar Aba"), 9).shortcut("Ctrl+Shift+W").disabled(!abas::varias()),
+            Item::sep(),
             Item::new(tr("Nova Janela com o PowerShell"), 5),
             Item::new(tr("Nova Janela com o Prompt de Comando"), 6),
             Item::sep(),
@@ -1484,6 +1511,8 @@ fn context_menu(screen: POINT) {
         }
         5 => new_window(false),
         6 => new_window(true),
+        8 => abas::nova(),
+        9 => abas::fechar(a().atual),
         7 => {
             let finder = exe_dir().join("WacOSFinder.exe");
             let alvo = format!("\"{}\"", a().scr.cwd);
@@ -1517,6 +1546,11 @@ fn special_key(vk: u16) -> bool {
             send(format!("\x1b[{n}~").as_bytes());
         }
     };
+    // Ctrl+Tab e Ctrl+Shift+Tab trocam de aba (com uma só, a tecla continua indo ao shell)
+    if ctrl && vk == VK_TAB.0 && abas::varias() {
+        abas::proxima(if shift { -1 } else { 1 });
+        return true;
+    }
     // atalhos do Terminal (Ctrl+Shift no lugar do Cmd)
     if ctrl && shift {
         match vk {
@@ -1537,10 +1571,12 @@ fn special_key(vk: u16) -> bool {
                 new_window(a().is_cmd);
                 return true;
             }
+            0x54 => {
+                abas::nova();
+                return true;
+            }
             0x57 => {
-                unsafe {
-                    let _ = PostMessageW(a().hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
-                }
+                abas::fechar(a().atual); // a última aba fecha a janela
                 return true;
             }
             _ => {}
@@ -1750,33 +1786,23 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return DefWindowProcW(h, m, w_, l); // WM_SIZE e WM_MOVE
             }
             WM_TERM_OUTPUT => {
-                let chunk = {
+                let chunks = {
                     let mut o = OUT.lock().unwrap();
                     OUT_POSTED.store(false, Ordering::SeqCst);
                     std::mem::take(&mut *o)
                 };
-                let before = a().scr.cwd.clone();
-                let hb = a().scr.history.len();
-                feed(&chunk);
-                if !a().reply.is_empty() {
-                    let r = std::mem::take(&mut a().reply);
-                    send(r.as_bytes());
-                }
-                if a().view > 0 {
-                    // olhando o histórico: fica parado
-                    a().view = hist_count().min(a().view + (a().scr.history.len() as i32 - hb as i32));
-                }
-                if a().scr.cwd != before {
-                    set_title();
+                for (id, chunk) in chunks {
+                    abas::saida(id, &chunk);
                 }
                 invalidate();
             }
-            WM_TERM_EXIT => {
-                let _ = DestroyWindow(h); // como no Mac: fecha se o shell saiu bem
-            }
+            WM_TERM_EXIT => abas::terminou(h, w_.0 as u32), // como no Mac: fecha se o shell saiu bem
             WM_FOTO_CMD => {
                 feed(FOTO_SESSAO.as_bytes());
                 a().reply.clear();
+                if tem_arg("--abas") {
+                    abas::exemplo();
+                }
                 set_title();
                 invalidate();
                 SetTimer(h, 9, 300, None);
@@ -1825,7 +1851,7 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 COME_CHAR.store(false, Ordering::Relaxed);
                 if special_key(vk) {
-                    if (0x41..=0x5A).contains(&vk) && app2d::key_down(VK_CONTROL.0) {
+                    if ((0x41..=0x5A).contains(&vk) || vk == VK_TAB.0) && app2d::key_down(VK_CONTROL.0) {
                         COME_CHAR.store(true, Ordering::Relaxed); // o WM_CHAR desse atalho não vai ao shell
                     }
                     if vk != VK_PRIOR.0 && vk != VK_NEXT.0 {
@@ -1882,6 +1908,10 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     }
                     return LRESULT(0);
                 }
+                if y < abas::topo() {
+                    clique_aba(x, y);
+                    return LRESULT(0);
+                }
                 if mouse_report(0, get_x_lparam(l), get_y_lparam(l), true) {
                     a().mouse_down = true;
                     SetCapture(h);
@@ -1896,6 +1926,12 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 invalidate();
             }
             WM_LBUTTONDBLCLK => {
+                let s = scale();
+                let (x, y) = (get_x_lparam(l) as f32 / s, get_y_lparam(l) as f32 / s);
+                if y < abas::topo() {
+                    clique_aba(x, y); // o segundo de dois cliques seguidos nas abas
+                    return LRESULT(0);
+                }
                 // duas vezes: seleciona a palavra
                 let p = cell_at(get_x_lparam(l), get_y_lparam(l));
                 let Some(ln_) = line_at(p.y) else { return LRESULT(0) };
@@ -1930,8 +1966,17 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
                     let _ = TrackMouseEvent(&mut t);
                 }
+                let alvo = abas::alvo(x, y);
+                if alvo != a().alvo {
+                    a().alvo = alvo;
+                    invalidate();
+                }
+                if alvo != abas::Alvo::Nada {
+                    let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+                    let _ = TrackMouseEvent(&mut t);
+                }
                 let held = [(0x1usize, 0u8), (0x10, 1), (0x2, 2)].iter().find(|(k, _)| w_.0 & k != 0).map(|&(_, b)| b); // MK_LBUTTON, MK_MBUTTON, MK_RBUTTON
-                if !a().selecting && y >= TITLE_H && (a().scr.mouse == 1003 || (a().scr.mouse == 1002 && held.is_some())) {
+                if !a().selecting && y >= abas::topo() && (a().scr.mouse == 1003 || (a().scr.mouse == 1002 && held.is_some())) {
                     mouse_report(32 + held.unwrap_or(3), get_x_lparam(l), get_y_lparam(l), true);
                 }
                 if a().selecting {
@@ -1942,6 +1987,10 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_MOUSELEAVE => {
                 ampliacao::verde(h, false);
+                if a().alvo != abas::Alvo::Nada {
+                    a().alvo = abas::Alvo::Nada;
+                    invalidate();
+                }
                 if a().hover_lights {
                     a().hover_lights = false;
                     invalidate();
@@ -1958,11 +2007,17 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
             }
             WM_MBUTTONDOWN | WM_RBUTTONDOWN => {
-                if get_y_lparam(l) as f32 / scale() >= TITLE_H {
+                if get_y_lparam(l) as f32 / scale() >= abas::topo() {
                     mouse_report(if m == WM_MBUTTONDOWN { 1 } else { 2 }, get_x_lparam(l), get_y_lparam(l), true);
                 }
             }
             WM_MBUTTONUP => {
+                // botão do meio numa aba: fecha
+                let s = scale();
+                if let abas::Alvo::Aba(i) | abas::Alvo::Fechar(i) = abas::alvo(get_x_lparam(l) as f32 / s, get_y_lparam(l) as f32 / s) {
+                    abas::fechar(i);
+                    return LRESULT(0);
+                }
                 mouse_report(1, get_x_lparam(l), get_y_lparam(l), false);
             }
             WM_RBUTTONUP => {
@@ -1975,24 +2030,26 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     let mut p = POINT::default();
                     let _ = GetCursorPos(&mut p);
                     let _ = ScreenToClient(h, &mut p);
-                    SetCursor(LoadCursorW(None, if p.y as f32 / scale() >= TITLE_H { IDC_IBEAM } else { IDC_ARROW }).unwrap_or_default());
+                    SetCursor(LoadCursorW(None, if p.y as f32 / scale() >= abas::topo() { IDC_IBEAM } else { IDC_ARROW }).unwrap_or_default());
                     return LRESULT(1);
                 }
                 return DefWindowProcW(h, m, w_, l);
             }
             WM_DESTROY => {
-                if !a().pc.is_invalid() {
-                    ClosePseudoConsole(a().pc);
-                    a().pc = HPCON::default();
-                }
-                if !a().proc_.is_invalid() {
-                    let _ = TerminateProcess(a().proc_, 0);
-                }
+                abas::encerrar_todas();
                 PostQuitMessage(0);
             }
             _ => return DefWindowProcW(h, m, w_, l),
         }
         LRESULT(0)
+    }
+}
+fn clique_aba(x: f32, y: f32) {
+    match abas::alvo(x, y) {
+        abas::Alvo::Aba(i) => abas::mostrar(i),
+        abas::Alvo::Fechar(i) => abas::fechar(i),
+        abas::Alvo::Mais => abas::nova(),
+        abas::Alvo::Nada => {}
     }
 }
 fn to_screen_pt(h: HWND, x: i32, y: i32) -> POINT {
@@ -2132,6 +2189,10 @@ fn main() {
         proc_: HANDLE::default(),
         high: 0,
         foto: foto.clone(),
+        abas: vec![abas::Aba::primeira()],
+        atual: 0,
+        proximo_id: 2,
+        alvo: abas::Alvo::Nada,
     });
     unsafe {
         let hi: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
@@ -2190,7 +2251,7 @@ fn main() {
         if foto.is_some() {
             // a foto não abre shell nenhum (nada de histórico gravado, nada da pasta da pessoa): só a sessão de exemplo
             a().scr.cwd = FOTO_PASTA.into();
-        } else if !start_shell(&start, a().scr.cols, a().scr.rows) {
+        } else if !start_shell(&start, a().scr.cols, a().scr.rows, 1) {
             message_box(&tr("Não foi possível abrir o shell."), &tr("Terminal"), MB_ICONERROR);
             std::process::exit(1);
         }

@@ -2,10 +2,13 @@
 //! mensagem registrada "SequoiaCaptura": wParam 3 tela inteira, 4 região/janela, 5 barra; lParam 1 = só para a área de
 //! transferência). A tela é congelada no atalho; janelas por monitor mostram a foto com a mira, o escurecimento e a barra.
 //! A janela sozinha vem pela Windows.Graphics.Capture, com cantos e a sombra do Mac em PNG transparente.
-//! Linha de comando: /3 /4 /5 [/c], /residente, /sair (como o C++).
+//! Linha de comando: /3 /4 /5 [/c], /residente, /sair (como o C++). Gravação de tela: gravacao.rs e gravar.rs.
 //! Teste sem tocar na tela de verdade: --foto saida.png desenha a barra do Win+Shift+5 sobre uma tela sintética;
 //! --foto-sombra saida.png grava uma janela sintética com os cantos e a sombra.
 #![windows_subsystem = "windows"]
+
+mod gravacao;
+mod gravar;
 
 use std::ffi::c_void;
 
@@ -931,13 +934,18 @@ struct Job {
     mon: i32,
     clip: bool,
     shadow: bool,
+    gravar: bool,
 }
 impl Default for Job {
     fn default() -> Self {
-        Job { kind: JobKind::Screens, r: RECT::default(), w: HWND::default(), mon: -1, clip: false, shadow: true }
+        Job { kind: JobKind::Screens, r: RECT::default(), w: HWND::default(), mon: -1, clip: false, shadow: true, gravar: false }
     }
 }
 fn run(j: Job, frozen: Option<&Shot>) {
+    if j.gravar {
+        gravacao::comecar(&j);
+        return;
+    }
     let mut fresh = Shot::default();
     let mons = monitors();
     let shot: &Shot = match frozen {
@@ -1058,6 +1066,8 @@ struct Sess {
     moved: bool,
     space: bool,
     alt: bool,
+    /// a barra está num dos dois botões de gravar
+    gravar: bool,
     bar_ov: usize,
     btn: [RECT; B_COUNT],
     bar_rc: RECT,
@@ -1087,6 +1097,7 @@ impl Default for Sess {
             moved: false,
             space: false,
             alt: false,
+            gravar: false,
             bar_ov: 0,
             btn: [RECT::default(); B_COUNT],
             bar_rc: RECT::default(),
@@ -1141,6 +1152,7 @@ struct App {
     cursor_sc: f32,
     count: Option<Box<Count>>,
     thumb: Option<Box<Thumb>>,
+    gravacao: Option<gravacao::Gravacao>,
     foto: bool,
 }
 static A: Global<Option<App>> = Global::new(None);
@@ -1278,7 +1290,7 @@ fn layout_bar(m: &Mon) {
     let (bh, pad, bw, ih, cw, sep) = (52.0 * sc, 8.0 * sc, 44.0 * sc, 38.0 * sc, 34.0 * sc, 17.0 * sc);
     let f = fmt(13.0 * sc, DWRITE_FONT_WEIGHT_NORMAL);
     let opt_w = text_w(&tr("Opções"), &f) + 34.0 * sc;
-    let cap_w = text_w(&tr("Capturar"), &f) + 30.0 * sc;
+    let cap_w = text_w(&tr("Capturar"), &f).max(text_w(&tr("Gravar"), &f)) + 30.0 * sc;
     let total = pad + cw + sep + 3.0 * bw + sep + 2.0 * bw + sep + opt_w + 4.0 * sc + cap_w + pad;
     let cx = (m.rc.left + m.rc.right) as f32 / 2.0;
     let bottom = (m.rc.bottom as f32 - 120.0 * sc).min(m.work.bottom as f32 - 24.0 * sc);
@@ -1306,7 +1318,7 @@ fn layout_bar(m: &Mon) {
 }
 fn btn_enabled(b: usize) -> bool {
     match b {
-        B_RSCREEN | B_RREGION => false, // gravar a tela: ainda não
+        B_RSCREEN | B_RREGION => a().gravacao.is_none(), // uma gravação de cada vez
         B_CAPTURE => ss().mode != Mode::Window,
         _ => true,
     }
@@ -1444,7 +1456,14 @@ unsafe fn draw_bar(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, o: &Ov) {
     for b in 0..B_COUNT {
         let r = l(&s.btn[b]);
         let en = btn_enabled(b);
-        let selected = (b == B_SCREEN && s.mode == Mode::Screen) || (b == B_WINDOW && s.mode == Mode::Window) || (b == B_REGION && s.mode == Mode::Region);
+        let selected = match b {
+            B_SCREEN => s.mode == Mode::Screen && !s.gravar,
+            B_WINDOW => s.mode == Mode::Window,
+            B_REGION => s.mode == Mode::Region && !s.gravar,
+            B_RSCREEN => s.mode == Mode::Screen && s.gravar,
+            B_RREGION => s.mode == Mode::Region && s.gravar,
+            _ => false,
+        };
         let hot = en && s.hot == b as i32;
         let down = en && s.press == b as i32 && hot;
         let mut al = if selected {
@@ -1487,7 +1506,7 @@ unsafe fn draw_bar(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, o: &Ov) {
                 let (x, k) = (r.right - 15.0 * sc, 3.2 * sc);
                 draw_polyline(rt, br, &[pt(x - k, c.y - k / 2.0), pt(x, c.y + k / 2.0), pt(x + k, c.y - k / 2.0)], 1.4 * sc, false, None);
             }
-            B_CAPTURE => text(rt, br, &tr("Capturar"), &f13, r, col(0.95, 0.95, 0.96, if en { 1.0 } else { 0.32 }), DWRITE_TEXT_ALIGNMENT_CENTER),
+            B_CAPTURE => text(rt, br, &tr(if s.gravar { "Gravar" } else { "Capturar" }), &f13, r, col(0.95, 0.95, 0.96, if en { 1.0 } else { 0.32 }), DWRITE_TEXT_ALIGNMENT_CENTER),
             _ => draw_icon(rt, br, o.dash.as_ref(), b, c, sc, a_),
         }
     }
@@ -1722,6 +1741,7 @@ fn end_session() {
 }
 fn launch(mut j: Job) {
     let s = ss();
+    j.gravar = s.bar && s.gravar;
     j.clip = j.clip || s.clip || unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } < 0 || a().cfg.dest == 2;
     let timer = if s.bar { a().cfg.timer } else { 0 };
     if s.bar {
@@ -1748,6 +1768,11 @@ fn capture_now() {
     let s = ss();
     let j = match s.mode {
         Mode::Region if s.has_sel => Job { kind: JobKind::Region, r: s.sel, ..Default::default() },
+        // gravando, "a tela inteira" é a do monitor da barra (um vídeo por monitor)
+        Mode::Screen if s.gravar => {
+            let r = a().ov[s.bar_ov].m.rc;
+            Job { kind: JobKind::Screens, mon: mon_index_at(&s.mons, center(&r)).map_or(-1, |i| i as i32), r, ..Default::default() }
+        }
         Mode::Screen => Job { kind: JobKind::Screens, mon: -1, ..Default::default() },
         _ => return,
     };
@@ -1844,13 +1869,14 @@ fn bar_click(b: usize) {
     let s = ss();
     match b {
         B_CLOSE => end_session(),
-        B_SCREEN => s.mode = Mode::Screen,
+        B_SCREEN => (s.mode, s.gravar) = (Mode::Screen, false),
+        B_RSCREEN if btn_enabled(b) => (s.mode, s.gravar) = (Mode::Screen, true),
         B_WINDOW => {
-            s.mode = Mode::Window;
+            (s.mode, s.gravar) = (Mode::Window, false);
             s.hover = window_at(s.cur);
         }
-        B_REGION => {
-            s.mode = Mode::Region;
+        B_REGION | B_RREGION if btn_enabled(b) => {
+            (s.mode, s.gravar) = (Mode::Region, b == B_RREGION);
             if !s.has_sel {
                 s.sel = default_sel();
                 s.has_sel = true;
@@ -2314,7 +2340,11 @@ fn focus_for_menu(h: HWND) {
 }
 fn thumb_menu(h: HWND) {
     use ctxmenu::Item;
-    let items = [Item::new(tr("Abrir"), 1), Item::new(tr("Editar"), 2), Item::sep(), Item::new(tr("Mostrar no Finder"), 3), Item::new(tr("Copiar"), 4), Item::sep(), Item::new(tr("Apagar"), 5), Item::new(tr("Fechar"), 6)];
+    let video = a().thumb.as_ref().is_some_and(|t| t.path.ends_with(".mp4"));
+    let mut items = vec![Item::new(tr("Abrir"), 1), Item::new(tr("Editar"), 2), Item::sep(), Item::new(tr("Mostrar no Finder"), 3), Item::new(tr("Copiar"), 4), Item::sep(), Item::new(tr("Apagar"), 5), Item::new(tr("Fechar"), 6)];
+    if video {
+        items.retain(|i| i.id != 2 && i.id != 4);
+    }
     {
         let t = a().thumb.as_mut().unwrap();
         t.down = false;
@@ -2570,6 +2600,11 @@ extern "system" fn msg_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             let kind = w_.0 as i32;
             let clip = l.0 & 1 != 0;
             if matches!(kind, 3..=5) {
+                // Win+Shift+5 durante a gravação para e salva, como o atalho do Mac
+                if kind == 5 && a().gravacao.is_some() {
+                    gravacao::parar();
+                    return LRESULT(0);
+                }
                 if a().count.is_some() {
                     return LRESULT(0); // contagem em andamento
                 }
@@ -2582,6 +2617,7 @@ extern "system" fn msg_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 start_session(kind, clip);
             } else if kind == 0 {
+                gravacao::parar();
                 PostQuitMessage(0);
             }
             return LRESULT(0);
@@ -2589,6 +2625,10 @@ extern "system" fn msg_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
         match m {
             WM_APP_KEY => on_key(w_.0 as u16, l.0 != 0),
             WM_TIMER if w_.0 == T_COUNT => tick_count(),
+            WM_TIMER if w_.0 == gravacao::T_GRAVA => gravacao::pintar(),
+            gravacao::WM_APP_GRAVOU => gravacao::parar(),
+            // saindo da conta ou desligando: fecha o MP4 antes (sem isso ele não abre)
+            WM_ENDSESSION if w_.0 != 0 => gravacao::parar(),
             WM_DISPLAYCHANGE => {
                 if !ss().on {
                     destroy_overlays();
@@ -2711,6 +2751,7 @@ fn main() {
         cursor_sc: 0.0,
         count: None,
         thumb: None,
+        gravacao: None,
         foto: teste,
     });
     if let Some(p) = foto {
@@ -2740,6 +2781,7 @@ fn main() {
             let _ = TranslateMessage(&m);
             DispatchMessageW(&m);
         }
+        gravacao::parar();
         end_session();
         destroy_thumb();
         destroy_overlays();

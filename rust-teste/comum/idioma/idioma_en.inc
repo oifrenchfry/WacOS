@@ -1,5 +1,33 @@
 // Traduções que entraram no main depois do ponto do porte (4d4a898..88055ba), lidas pelo build.rs junto com src/comum
 // textos que ainda apareciam em português (Ajustes, Finder, Time Machine e voz)
+// Finder: rede e pastas inteligentes
+{ L"Rede", L"Network" },
+{ L"Conectar ao Servidor", L"Connect to Server" },
+{ L"Conectar ao Servidor…", L"Connect to Server…" },
+{ L"smb://servidor/pasta", L"smb://server/folder" },
+{ L"Pastas Inteligentes", L"Smart Folders" },
+{ L"Salvar Pasta Inteligente", L"Save Smart Folder" },
+{ L"Renomear Pasta Inteligente", L"Rename Smart Folder" },
+{ L"Nome", L"Name" },
+{ L"Não é possível apagar ou mover um servidor ou uma pasta compartilhada", L"A server or shared folder can’t be deleted or moved" },
+
+// Fotos: álbuns
+{ L"Álbum Sem Título", L"Untitled Album" },
+{ L"Novo Álbum", L"New Album" },
+{ L"Adicionar ao Álbum", L"Add to Album" },
+{ L"Remover do Álbum", L"Remove from Album" },
+{ L"Apagar este álbum? As fotos continuam na biblioteca.", L"Delete this album? The photos stay in your library." },
+{ L"Clique com o botão direito numa foto para adicioná-la a este álbum.", L"Right-click a photo to add it to this album." },
+// Música: playlists
+{ L"Playlists", L"Playlists" },
+{ L"Adicionar à Playlist", L"Add to Playlist" },
+{ L"Remover da Playlist", L"Remove from Playlist" },
+{ L"Mover para Cima", L"Move Up" },
+{ L"Mover para Baixo", L"Move Down" },
+{ L"Apagar esta playlist? As músicas continuam na biblioteca.", L"Delete this playlist? The songs stay in your library." },
+{ L"Clique com o botão direito numa música para adicioná-la a esta playlist.", L"Right-click a song to add it to this playlist." },
+{ L"%d músicas, %d min", L"%d songs, %d min" },
+{ L"1 música, %d min", L"1 song, %d min" },
 { L"Confere de novo no GitLab.", L"Check GitLab again." },
 { L"O WacOS confere o GitLab ao entrar e a cada 6 horas e mostra uma notificação quando sai uma versão nova.", L"WacOS checks GitLab at sign-in and every 6 hours, and shows a notification when a new version is out." },
 { L"Os outros apps ficam numa faixa lateral; clique ou arraste uma miniatura para trazer ou agrupar apps.", L"Other apps stay in a strip on the side; click or drag a thumbnail to bring apps forward or group them." },
@@ -1598,3 +1626,17 @@
 { L"Este papel de parede abre um programa. Programas podem fazer qualquer coisa no seu PC. Abrir mesmo assim?", L"This wallpaper opens a program. Programs can do anything on your PC. Open it anyway?" },
 { L"O botão verde abre em tela cheia", L"The green button enters full screen" },
 { L"Como no Mac. Com Alt apertado o clique amplia como antes. Ctrl+Win+F também entra e sai da tela cheia.", L"Like on a Mac. Alt+click zooms as before. Ctrl+Win+F also enters and exits full screen." },
+// TextEdit: buscar, substituir e imprimir
+{ L"Substituir Tudo", L"Replace All" },
+{ L"Não encontrado", L"Not found" },
+{ L"1 encontrado", L"1 found" },
+{ L"%d encontrados", L"%d found" },
+{ L"Não foi possível imprimir.", L"Couldn't print." },
+// Pré-Visualização: buscar no texto
+{ L"Lendo o texto…", L"Reading text…" },
+{ L"%d de %d", L"%d of %d" },
+{ L"Não foi possível ler o texto.", L"Couldn't read the text." },
+// Captura de Tela: gravar a tela
+{ L"Gravar", L"Record" },
+{ L"Gravação de Tela %04d-%02d-%02d às %02d.%02d.%02d", L"Screen Recording %04d-%02d-%02d at %02d.%02d.%02d" },
+{ L"Não foi possível gravar a tela.", L"Couldn't record the screen." },
