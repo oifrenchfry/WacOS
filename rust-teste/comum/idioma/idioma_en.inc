@@ -1554,3 +1554,5 @@
 { L"Onde usar", L"Where to use" },
 { L"Como no macOS", L"Like macOS" },
 { L"Em tudo", L"Everywhere" },
+{ L"O botão verde abre em tela cheia", L"The green button enters full screen" },
+{ L"Como no Mac. Com Alt apertado o clique amplia como antes. Ctrl+Win+F também entra e sai da tela cheia.", L"Like on a Mac. Alt+click zooms as before. Ctrl+Win+F also enters and exits full screen." },

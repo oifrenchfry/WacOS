@@ -506,6 +506,7 @@ pub fn mesa_dock() -> Page {
             }
         }, ""),
         flag1("Manter os cantos arredondados ao maximizar", comum::ampliacao::CANTOS_AO_MAXIMIZAR, "0"),
+        flag("O botão verde abre em tela cheia", "verde_tela_cheia", "1", "Como no Mac. Com Alt apertado o clique amplia como antes. Ctrl+Win+F também entra e sai da tela cheia."),
         // issue #4: como no Mac, o Finder fica no Alt+Tab mesmo sem janela
         flag("Mostrar o Finder no Alt+Tab mesmo sem janelas", "seletor_finder", "0", ""),
         uri("Navegador padrão", "ms-settings:defaultapps", 0, 0),
