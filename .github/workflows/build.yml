@@ -7,6 +7,8 @@ name: build
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -38,7 +40,20 @@ jobs:
           cargo build --release --target i686-pc-windows-msvc -p wacos-gancho
           if ($LASTEXITCODE) { exit 1 }
 
-      # the unit tests of the security-related crates; informative for now, it does not fail the run
+      # for the archive tests: the runner already has 7-Zip
+      - name: WinRAR for the tests
+        continue-on-error: true
+        run: choco install winrar -y --no-progress
+
+      # the unit tests of the security-related crates; informative for now, it does not fail the run. Failures and the
+      # totals are also written as annotations, so they show on the run's summary page
       - name: Tests
         continue-on-error: true
-        run: cargo test --no-fail-fast -p wacos-safari -p wacos-arquivador -p wacos-shell -p wacos-ajustes
+        env:
+          WACOS_TEST_TOOLS: '1'
+        run: |
+          cargo test --no-fail-fast -p wacos-safari -p wacos-arquivador -p wacos-shell -p wacos-ajustes 2>&1 | Tee-Object -FilePath tests.log
+          $code = $LASTEXITCODE
+          Select-String -Path tests.log -Pattern '^test result' | ForEach-Object { $_.Line } | Group-Object | ForEach-Object { "$($_.Name)" } | Out-String | ForEach-Object { Write-Output "::notice::$($_.Trim() -replace "`r?`n", '%0A')" }
+          Select-String -Path tests.log -Pattern '^test .*FAILED$|panicked at|^error' -Context 0,2 | Select-Object -First 9 | ForEach-Object { Write-Output "::error::$((@($_.Line) + $_.Context.PostContext) -join '%0A')" }
+          exit $code
