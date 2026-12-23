@@ -1,18 +1,22 @@
 //! Fotos (src\fotos\main.cpp): imagens e vídeos da pasta Imagens (e Vídeos, e as capturas da mesa) em grade, com as
-//! miniaturas lidas em duas threads, favoritos, busca e o editor (ajustes, filtros, girar, recortar, salvar cópia).
+//! miniaturas lidas em duas threads, favoritos, álbuns (albuns.rs), busca e o editor (ajustes, filtros, girar,
+//! recortar, salvar cópia). Ctrl+clique e Shift+clique escolhem várias.
 #![windows_subsystem = "windows"]
+
+mod albuns;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::ffi::c_void;
 use std::sync::{Arc, Condvar, Mutex};
 
 use comum::app2d::{self, *};
+use comum::ctxmenu::{self, Item};
 use comum::windows::core::*;
 use comum::windows::Win32::Foundation::*;
 use comum::windows::Win32::Graphics::Direct2D::Common::*;
 use comum::windows::Win32::Graphics::Direct2D::*;
 use comum::windows::Win32::Graphics::DirectWrite::*;
-use comum::windows::Win32::Graphics::Gdi::HDC;
+use comum::windows::Win32::Graphics::Gdi::{ScreenToClient, HDC};
 use comum::windows::Win32::Graphics::Imaging::*;
 use comum::windows::Win32::Storage::FileSystem::*;
 use comum::windows::Win32::System::Com::*;
@@ -85,6 +89,12 @@ struct App {
     all: Vec<ItemF>,
     fav: BTreeSet<String>,
     fav_file: std::path::PathBuf,
+    albuns: Vec<comum::listas::Lista>,
+    /// o álbum aberto (view albuns::VISTA)
+    album: usize,
+    side_scroll: f32,
+    /// as escolhidas, quando há mais de uma (Ctrl ou Shift + clique)
+    multi: BTreeSet<String>,
     view: i32,
     cell: f32,
     scroll: f32,
@@ -350,6 +360,8 @@ fn filter() {
     let a = a();
     let q = a.search.to_lowercase();
     let n = ft_now();
+    let no_album = if a.view == albuns::VISTA { albuns::do_aberto() } else { BTreeSet::new() };
+    let a = self::a();
     let month = 30u64 * 24 * 3600 * 10_000_000;
     a.shown = (0..a.all.len())
         .filter(|&i| {
@@ -359,7 +371,8 @@ fn filter() {
                 1 => a.fav.contains(&it.path),
                 2 => n.saturating_sub(it.time) < month,
                 3 => it.shot,
-                _ => it.video,
+                4 => it.video,
+                _ => no_album.contains(&it.path.to_lowercase()),
             };
             ok && (q.is_empty() || it.path.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase().contains(&q))
         })
@@ -369,6 +382,59 @@ fn filter() {
     }
     if a.sel >= a.shown.len() as i32 {
         a.sel = -1;
+    }
+    if !a.multi.is_empty() {
+        let visiveis: BTreeSet<&String> = a.shown.iter().map(|&i| &a.all[i].path).collect();
+        a.multi.retain(|p| visiveis.contains(p));
+    }
+}
+/// as fotos em que um comando vale: as escolhidas, ou a do cursor
+fn selecao() -> Vec<String> {
+    if !a().multi.is_empty() {
+        return a().multi.iter().cloned().collect();
+    }
+    let p = sel_path();
+    if p.is_empty() {
+        Vec::new()
+    } else {
+        vec![p]
+    }
+}
+fn escolhida(idx: usize) -> bool {
+    let a = a();
+    if a.multi.is_empty() {
+        idx as i32 == a.sel
+    } else {
+        a.multi.contains(&a.all[a.shown[idx]].path)
+    }
+}
+/// o clique numa foto: sozinho escolhe só ela; com Ctrl soma ou tira; com Shift vai até ela
+fn escolher(c: i32) {
+    let (ctrl, shift) = (key_down(VK_CONTROL.0), key_down(VK_SHIFT.0));
+    if c < 0 || !(ctrl || shift) {
+        a().multi.clear();
+        a().sel = c;
+        return;
+    }
+    if a().multi.is_empty() {
+        let p = sel_path();
+        if !p.is_empty() {
+            a().multi.insert(p);
+        }
+    }
+    let ap = a();
+    if shift && ap.sel >= 0 {
+        for k in ap.sel.min(c)..=ap.sel.max(c) {
+            ap.multi.insert(ap.all[ap.shown[k as usize]].path.clone());
+        }
+    } else {
+        let p = ap.all[ap.shown[c as usize]].path.clone();
+        if !ap.multi.remove(&p) {
+            ap.multi.insert(p);
+            ap.sel = c;
+        } else if ap.sel == c {
+            ap.sel = -1;
+        }
     }
 }
 fn st_local(t: u64) -> SYSTEMTIME {
@@ -532,7 +598,7 @@ fn paint_golden(sz: D2D_SIZE_F, dark: bool) {
             continue;
         }
         let ir = draw_cell(r, c.idx, true, dark, now);
-        if c.idx as i32 == a().sel {
+        if escolhida(c.idx) {
             stroke_rect(rf(ir.left - 2.0, ir.top - 2.0, ir.right + 2.0, ir.bottom + 2.0), accent, 10.0, 3.0);
         }
     }
@@ -546,6 +612,8 @@ fn paint_golden(sz: D2D_SIZE_F, dark: bool) {
     if a().shown.is_empty() {
         let t = if a().scanning {
             tr("Lendo a biblioteca…")
+        } else if a().view == albuns::VISTA && a().search.is_empty() {
+            tr("Clique com o botão direito numa foto para adicioná-la a este álbum.")
         } else if !a().search.is_empty() {
             tr("Nenhum Resultado")
         } else {
@@ -569,7 +637,7 @@ fn paint_golden(sz: D2D_SIZE_F, dark: bool) {
     fill(rf(x0, tb - 0.5, sz.width, tb), sep, 0.0);
     // semaforos_direita=1: sem a faixa dos três botões à esquerda (79 pt), o título sobe para perto da borda
     let tx = x0 + if a().sb_hidden { comum::semaforo::faixa_esq() + 61.0 } else { 20.0 };
-    text(&tr(NAMES[a().view as usize]), tf("titleg"), rf(tx, 10.0, tx + 300.0, 29.0), text_c);
+    text(&albuns::titulo(), tf("titleg"), rf(tx, 10.0, tx + 300.0, 29.0), text_c);
     if let (Some(&f), Some(&l)) = (a().shown.first(), a().shown.last()) {
         let (t0, t1) = (a().all[f].time.min(a().all[l].time), a().all[f].time.max(a().all[l].time));
         let fmt = |t: u64| idioma::date(&st_local(t), idioma::D_SHORT);
@@ -664,6 +732,7 @@ fn paint_golden(sz: D2D_SIZE_F, dark: bool) {
             text(&tr(NAMES[v as usize]), tf(if on { "sideb" } else { "side" }), rf(55.0, r.top, r.right - 6.0, r.bottom), text_c);
             a().gh.push((1, v, r));
         }
+        albuns::pintar_lateral(sz.height, dark, text_c, gray, accent);
     } else {
         let f = comum::semaforo::faixa_esq();
         let tbtn = rf(f + 11.0, cy - 18.0, f + 47.0, cy + 18.0);
@@ -693,6 +762,7 @@ fn paint() {
     let text_c = if dark { rgb(245, 245, 247, 1.0) } else { rgb(29, 29, 31, 1.0) };
     let gray = if dark { rgb(152, 152, 157, 1.0) } else { rgb(134, 134, 139, 1.0) };
     clear(if dark { rgb(30, 30, 30, 1.0) } else { rgb(255, 255, 255, 1.0) });
+    a().gh.clear();
     layout();
     let (tb, sb) = (a().tb, a().sb);
     if !comum::liquido::rolando(&a().scroll) {
@@ -706,7 +776,7 @@ fn paint() {
             continue;
         }
         draw_cell(r, c.idx, false, dark, now);
-        if c.idx as i32 == a().sel {
+        if escolhida(c.idx) {
             stroke_rect(rf(r.left + 1.5, r.top + 1.5, r.right - 1.5, r.bottom - 1.5), rgb(10, 132, 255, 1.0), 0.0, 3.0);
         }
     }
@@ -718,11 +788,18 @@ fn paint() {
         text(&t, tf("head"), rf(sb + 16.0, y + 6.0, sz.width - 16.0, y + HEADH - 4.0), text_c);
     }
     if a().shown.is_empty() {
-        text(&if a().scanning { tr("Lendo a biblioteca…") } else { tr("Nenhuma Foto") }, tf("title"), rf(sb, tb, sz.width, sz.height), gray);
+        let t = if a().scanning {
+            tr("Lendo a biblioteca…")
+        } else if a().view == albuns::VISTA {
+            tr("Clique com o botão direito numa foto para adicioná-la a este álbum.")
+        } else {
+            tr("Nenhuma Foto")
+        };
+        text(&t, tf("title"), rf(sb, tb, sz.width, sz.height), gray);
     }
     pop_clip();
     fill(rf(sb, 0.0, sz.width, tb), if dark { rgb(40, 40, 42, 0.96) } else { rgb(250, 250, 252, 0.96) }, 0.0);
-    text(&tr(NAMES[a().view as usize]), tf("title"), rf(sb + 16.0, 10.0, sz.width - 200.0, 32.0), text_c);
+    text(&albuns::titulo(), tf("title"), rf(sb + 16.0, 10.0, sz.width - 200.0, 32.0), text_c);
     text(&cf!(tr("%d itens"), a().shown.len()), tf("small"), rf(sb + 16.0, 30.0, sz.width - 200.0, 48.0), gray);
     fill(rf(0.0, 0.0, sb, sz.height), sidebar_color(), 0.0);
     text(&tr("Fotos"), tf("head"), rf(16.0, 16.0, sb, 40.0), gray);
@@ -735,6 +812,7 @@ fn paint() {
         glyph(icons[i], rf(r.left + 6.0, r.top, r.left + 30.0, r.bottom), rgb(10, 132, 255, 1.0));
         text(&tr(NAMES[i]), tf("side"), rf(r.left + 36.0, r.top, r.right, r.bottom), text_c);
     }
+    albuns::pintar_lateral(sz.height, dark, text_c, gray, rgb(10, 132, 255, 1.0));
     end_paint();
     if a().thumbs.len() > 900 {
         a().thumbs.retain(|_, t| t.bmp.is_none() || now - t.used <= 20000);
@@ -1127,12 +1205,17 @@ fn open_sel() {
     }
 }
 fn toggle_fav() {
-    let p = sel_path();
-    if p.is_empty() {
+    let ps = selecao();
+    if ps.is_empty() {
         return;
     }
-    if !a().fav.remove(&p) {
-        a().fav.insert(p);
+    // se alguma ainda não é favorita, todas viram; senão todas deixam de ser
+    if ps.iter().any(|p| !a().fav.contains(p)) {
+        a().fav.extend(ps);
+    } else {
+        for p in &ps {
+            a().fav.remove(p);
+        }
     }
     save_fav();
     if a().view == 1 {
@@ -1141,15 +1224,21 @@ fn toggle_fav() {
     invalidate();
 }
 fn trash() {
-    let p = sel_path();
-    if p.is_empty() {
+    let ps = selecao();
+    if ps.is_empty() {
         return;
     }
-    let dbl: Vec<u16> = p.encode_utf16().chain([0, 0]).collect();
+    let mut dbl: Vec<u16> = Vec::new();
+    for p in &ps {
+        dbl.extend(p.encode_utf16().chain([0]));
+    }
+    dbl.push(0);
     let mut op = SHFILEOPSTRUCTW { hwnd: wnd(), wFunc: FO_DELETE, pFrom: PCWSTR(dbl.as_ptr()), fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION).0 as u16, ..Default::default() };
     if unsafe { SHFileOperationW(&mut op) } == 0 {
-        a().all.retain(|i| i.path != p);
+        a().all.retain(|i| !ps.contains(&i.path));
     }
+    a().multi.clear();
+    a().sel = -1;
     filter();
     invalidate();
 }
@@ -1190,6 +1279,7 @@ fn click_golden(h: HWND, m: u32, x: f32, y: f32) -> bool {
             1 => {
                 a().view = g.1;
                 a().sel = -1;
+                a().multi.clear();
                 filter();
                 a().scroll = scroll_start();
             }
@@ -1286,8 +1376,16 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     invalidate();
                 }
             }
+            // o campo de nome ou de busca perdeu o foco
+            0x804D /* WM_APP + 77 */ => field_close(),
             WM_MOUSEWHEEL => {
                 let d = wheel_delta(w_) / 120.0;
+                let mut p = POINT { x: get_x_lparam(l), y: get_y_lparam(l) };
+                let _ = ScreenToClient(h, &mut p);
+                if !a().ed.on && (p.x as f32 / s_) < a().sb {
+                    albuns::rolar(-d * 48.0);
+                    return LRESULT(0);
+                }
                 if loword(w_.0) & 0x0008 != 0 {
                     zoom(if d > 0.0 { 1.12 } else { 1.0 / 1.12 });
                 } else {
@@ -1309,6 +1407,20 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     }
                     return LRESULT(0);
                 }
+                // os álbuns da barra lateral (nos dois desenhos)
+                if let Some(g) = a().gh.iter().find(|g| matches!(g.0, 20 | 21) && in_rect(&g.2, x, y)).copied() {
+                    if m == WM_RBUTTONUP {
+                        if g.0 == 21 {
+                            albuns::menu(h, g.1 as usize, to_screen(h, get_x_lparam(l), get_y_lparam(l)));
+                        }
+                    } else if g.0 == 20 {
+                        albuns::novo(&[]);
+                    } else {
+                        albuns::abrir(g.1 as usize);
+                    }
+                    return LRESULT(0);
+                }
+                field_close();
                 if bar() > 0.0 {
                     if click_golden(h, m, x, y) || x < a().sb || y < a().tb {
                         return LRESULT(0);
@@ -1318,6 +1430,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     if y >= 48.0 && (0..5).contains(&i) {
                         a().view = i;
                         a().sel = -1;
+                        a().multi.clear();
                         filter();
                         a().scroll = scroll_start();
                         invalidate();
@@ -1325,7 +1438,12 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     return LRESULT(0);
                 }
                 let c = hit_cell(x, y);
-                a().sel = c;
+                // o botão direito numa das escolhidas mantém a escolha
+                if !(m == WM_RBUTTONUP && c >= 0 && escolhida(c as usize)) {
+                    escolher(c);
+                } else {
+                    a().sel = c;
+                }
                 invalidate();
                 if c < 0 {
                     return LRESULT(0);
@@ -1335,19 +1453,24 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 } else if m == WM_RBUTTONUP {
                     let scr = to_screen(h, get_x_lparam(l), get_y_lparam(l));
                     let fav = a().fav.contains(&sel_path());
-                    let Ok(mm) = CreatePopupMenu() else { return LRESULT(0) };
-                    append_menu(mm, MF_STRING, 1, &tr("Abrir"));
-                    append_menu(mm, MF_STRING, 2, &if fav { tr("Remover dos Favoritos") } else { tr("Favoritar") });
-                    append_menu(mm, MF_STRING, 3, &tr("Mostrar no Finder"));
-                    let _ = AppendMenuW(mm, MF_SEPARATOR, 0, PCWSTR::null());
-                    append_menu(mm, MF_STRING, 4, &tr("Mover para o Lixo"));
-                    let k = TrackPopupMenu(mm, TPM_RETURNCMD | TPM_RIGHTBUTTON, scr.x, scr.y, 0, h, None).0;
-                    let _ = DestroyMenu(mm);
-                    match k {
+                    let mut items = vec![
+                        Item::new(tr("Abrir"), 1),
+                        Item::new(if fav { tr("Remover dos Favoritos") } else { tr("Favoritar") }, 2),
+                        Item::new(tr("Mostrar no Finder"), 3),
+                        Item::sep(),
+                        albuns::submenu(),
+                    ];
+                    if a().view == albuns::VISTA {
+                        items.push(Item::new(tr("Remover do Álbum"), 5));
+                    }
+                    items.extend([Item::sep(), Item::new(tr("Mover para o Lixo"), 4)]);
+                    match ctxmenu::show_items(h, scr, &items) {
                         1 => open_sel(),
                         2 => toggle_fav(),
                         3 => mostrar_no_finder(),
                         4 => trash(),
+                        5 => albuns::tirar(&selecao()),
+                        id if id >= 100 => albuns::adicionar(id, &selecao()),
                         _ => {}
                     }
                 }
@@ -1380,7 +1503,19 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 } else if k == VK_OEM_PERIOD.0 {
                     toggle_fav();
                 } else if k == VK_DELETE.0 {
-                    trash();
+                    // num álbum, como no Mac: Delete tira do álbum e Ctrl+Delete manda para o lixo
+                    if a().view == albuns::VISTA && !ctrl {
+                        albuns::tirar(&selecao());
+                    } else {
+                        trash();
+                    }
+                } else if ctrl && k == 'N' as u16 {
+                    albuns::novo(&selecao());
+                } else if k == VK_F2.0 && a().view == albuns::VISTA {
+                    albuns::renomear(a().album);
+                } else if ctrl && k == 'A' as u16 {
+                    a().multi = a().shown.iter().map(|&i| a().all[i].path.clone()).collect();
+                    invalidate();
                 } else if [VK_LEFT.0, VK_RIGHT.0, VK_UP.0, VK_DOWN.0].contains(&k) && !a().shown.is_empty() {
                     let d = if k == VK_LEFT.0 {
                         -1
@@ -1392,6 +1527,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                         cols
                     };
                     let n = a().shown.len() as i32;
+                    a().multi.clear();
                     a().sel = (if a().sel < 0 { n - 1 } else { a().sel + d }).clamp(0, n - 1);
                     if let Some(c) = cells.iter().find(|c| c.idx as i32 == a().sel) {
                         let vh = size().height;
@@ -1419,6 +1555,7 @@ fn main() {
     *A.get() = Some(App { sb: 210.0, tb: 52.0, gap: 3.0, cell: 150.0, sel: -1, scanning: true, show_mode: 2, fav_file: data_path("fotos-favoritos.txt"), ..Default::default() });
     a().ed.drag = -1;
     load_fav();
+    a().albuns = comum::listas::carregar(albuns::ARQUIVO);
     use DWRITE_TEXT_ALIGNMENT_CENTER as C;
     use DWRITE_TEXT_ALIGNMENT_LEADING as L;
     let ic = icon_family();

@@ -26,6 +26,10 @@ use crate::{a, cmd, dados, tf, Acao, Secao, Tema, Vista};
 
 pub const BARRA: f32 = 52.0;
 const LATERAL_W: f32 = 250.0;
+/// a coluna das abas verticais (Ajustes > Abas > Disposição > Vertical)
+const VERT_W: f32 = 220.0;
+/// altura de cada aba na coluna
+const VERT_H: f32 = 32.0;
 
 pub struct Layout {
     pub w: f32,
@@ -114,6 +118,14 @@ fn liquid() -> bool {
 fn tem_barra_abas() -> bool {
     a().app_web.is_empty() && a().ajustes.layout != "compacto" && (a().abas.len() > 1 || a().ajustes.sempre_barra_abas) && a().vista != Vista::VisaoAbas
 }
+/// as abas na coluna da esquerda: só com página e largura para ela e 360 pt de página (senão, a barra de cima)
+fn abas_verticais(x0: f32, w: f32) -> bool {
+    a().ajustes.layout == "vertical" && a().app_web.is_empty() && a().vista == Vista::Pagina && w - x0 >= VERT_W + 360.0
+}
+/// a coluna está na tela (é bem mais alta que a barra de abas)
+fn coluna(r: &RectF) -> bool {
+    r.bottom - r.top > 60.0
+}
 
 pub fn layout() -> Layout {
     let mut l = layout_base();
@@ -147,23 +159,28 @@ fn layout_base() -> Layout {
     let x0 = if lat { lateral.right.max(0.0) } else { 0.0 };
     let barra = rf(x0, 0.0, w, BARRA);
     let mut y = BARRA;
-    let ab = if tem_barra_abas() { if liquid() { 38.0 } else { 30.0 } } else { 0.0 };
-    let abas = rf(x0, y, w, y + ab);
+    let vertical = abas_verticais(x0, w);
+    let ab = if !vertical && tem_barra_abas() { if liquid() { 38.0 } else { 30.0 } } else { 0.0 };
+    let abas = if vertical { rf(x0, y, x0 + VERT_W, h) } else { rf(x0, y, w, y + ab) };
     y += ab;
+    // o que fica abaixo da barra começa depois da coluna das abas
+    let x1 = if vertical { abas.right } else { x0 };
     let fv = if a().ajustes.barra_favoritos && a().vista == Vista::Pagina && a().app_web.is_empty() { 28.0 } else { 0.0 };
-    let favs = rf(x0, y, w, y + fv);
+    let favs = rf(x1, y, w, y + fv);
     y += fv;
     let bh = if a().busca.is_some() && a().vista == Vista::Pagina { 34.0 * anim("busca") } else { 0.0 };
-    let busca = rf(x0, y, w, y + bh);
+    let busca = rf(x1, y, w, y + bh);
     y += bh;
     let lh = if a().vista == Vista::Pagina && !a().privado && !a().abas.is_empty() && !a().cur().inicio && crate::extensoes::id_da_loja(&a().cur().url).is_some() { 44.0 } else { 0.0 };
-    let loja = rf(x0, y, w, y + lh);
+    let loja = rf(x1, y, w, y + lh);
     y += lh;
     let th = if a().vista == Vista::Pagina && !a().abas.is_empty() && !a().cur().inicio && matches!(a().cur().traducao, crate::traducao::OFERECIDA | crate::traducao::TRADUZINDO | crate::traducao::TRADUZIDA) { 38.0 } else { 0.0 };
-    let traducao = rf(x0, y, w, y + th);
+    let traducao = rf(x1, y, w, y + th);
     y += th;
     // barra lateral sobre a página: a página ocupa a largura toda e a barra flutua por cima dela
-    let pagina = if lat && a().ajustes.lateral_sobre {
+    let pagina = if vertical {
+        rf(x1, y, w, h)
+    } else if lat && a().ajustes.lateral_sobre {
         rf(0.0, y, w, h)
     } else {
         rf(if lat && liquid() { (lateral.right + 8.0 * abertura).max(0.0) } else { x0 }, y, w, h)
@@ -190,7 +207,9 @@ fn cor_barra_base() -> Cor {
 }
 /// a cor da barra: a do site (Ajustes > Abas > Mostrar cor na barra de abas) ou a do tema
 fn cor_barra() -> Cor {
-    let usa_site = a().ajustes.cor_na_barra && a().vista == Vista::Pagina && !a().privado;
+    // página escurecida pelo Safari: a cor que o site declara é a clara, a barra fica na do tema
+    let escurecida = !a().abas.is_empty() && crate::paginas_escuras::escurecida(a().cur().id);
+    let usa_site = a().ajustes.cor_na_barra && a().vista == Vista::Pagina && !a().privado && !escurecida;
     if usa_site {
         if let Some(c) = a().cur().cor.filter(|_| !a().cur().inicio) {
             return c;
@@ -1045,7 +1064,11 @@ fn barra_abas(l: &Layout) {
         return;
     }
     push_clip(r);
-    barra_abas_dentro(l);
+    if coluna(&r) {
+        coluna_abas(l);
+    } else {
+        barra_abas_dentro(l);
+    }
     pop_clip();
     previa_aba();
 }
@@ -1136,6 +1159,100 @@ fn barra_abas_dentro(l: &Layout) {
         }
     }
 }
+/// as abas verticais, como no Safari do Mac: "Nova Aba" em cima e uma aba por linha, com rolagem
+fn coluna_abas(l: &Layout) {
+    let r = l.abas;
+    let fundo = cor_barra();
+    let e = luminancia(fundo) < 0.5;
+    fill(r, fundo, 0.0);
+    fill(rf(r.right - 1.0, r.top, r.right, r.bottom), col(0.0, 0.0, 0.0, if e { 0.5 } else { 0.12 }), 0.0);
+    let nova = rf(r.left + 8.0, r.top + 4.0, r.right - 9.0, r.top + 4.0 + VERT_H);
+    if quente(&nova) {
+        fill(nova, col(0.0, 0.0, 0.0, if e { 0.18 } else { 0.05 }), 8.0);
+    }
+    let (px, py) = (nova.left + 16.0, (nova.top + nova.bottom) / 2.0);
+    let tc = tinta2(fundo);
+    linha(px - 5.0, py, px + 5.0, py, tc, 1.2);
+    linha(px, py - 5.0, px, py + 5.0, tc, 1.2);
+    text(&t("New Tab"), tf("abaL"), rf(nova.left + 32.0, nova.top, nova.right - 8.0, nova.bottom), tinta(fundo));
+    hit(nova, Acao::NovaAba);
+
+    let topo = nova.bottom + 4.0;
+    let area = rf(r.left, topo, r.right, r.bottom);
+    let n = a().abas.len();
+    let atual = a().atual;
+    // a rolagem acompanha a aba ativa só quando ela muda (a rodinha manda no resto do tempo)
+    let altura = area.bottom - area.top;
+    let max_rol = (n as f32 * VERT_H + 8.0 - altura).max(0.0);
+    static VISTA_ANTES: Global<u32> = Global::new(0);
+    let id_atual = a().abas.get(atual).map(|x| x.id).unwrap_or(0);
+    if *VISTA_ANTES.get() != id_atual {
+        *VISTA_ANTES.get() = id_atual;
+        let y = atual as f32 * VERT_H;
+        if y < a().rolagem_abas {
+            a().rolagem_abas = y;
+        } else if y + VERT_H > a().rolagem_abas + altura {
+            a().rolagem_abas = y + VERT_H + 8.0 - altura;
+        }
+    }
+    a().rolagem_abas = a().rolagem_abas.clamp(0.0, max_rol);
+    push_clip(area);
+    for i in 0..n {
+        let y = topo + i as f32 * VERT_H - a().rolagem_abas;
+        if y + VERT_H <= topo || y >= r.bottom {
+            continue; // fora da vista: sem desenho nem clique
+        }
+        let ab = rf(r.left + 8.0, y + 1.0, r.right - 9.0, y + VERT_H - 1.0);
+        let ativa = i == atual;
+        if ativa {
+            let branco = if e { mistura(fundo, rgb(255, 255, 255, 1.0), 0.16) } else { rgb(255, 255, 255, 1.0) };
+            sombra(ab, 8.0, 0.7);
+            fill(ab, branco, 8.0);
+        } else if quente(&ab) {
+            fill(ab, col(0.0, 0.0, 0.0, if e { 0.18 } else { 0.05 }), 8.0);
+        }
+        linha_aba(i, rf(ab.left, ab.top.max(topo), ab.right, ab.bottom), ab, fundo, ativa);
+    }
+    pop_clip();
+}
+/// uma linha da coluna: ícone, título à esquerda, som e o × no hover; `clique` é a parte visível
+fn linha_aba(i: usize, clique: RectF, ab: RectF, fundo: Cor, ativa: bool) {
+    if let Some(c) = crate::cor_container(&a().abas[i].container) {
+        fill(rf(ab.left + 1.0, ab.top + 7.0, ab.left + 3.0, ab.bottom - 7.0), c, 1.0);
+    }
+    let tb = &a().abas[i];
+    let (url, id, inicio, fixada) = (tb.url.clone(), tb.id, tb.inicio, tb.fixada);
+    let titulo = if inicio { t("Start Page") } else if tb.titulo.is_empty() { dados::dominio(&url) } else { tb.titulo.clone() };
+    let (som, mudo) = (tb.som, tb.mudo);
+    let cy = (ab.top + ab.bottom) / 2.0;
+    let ic = rf(ab.left + 8.0, cy - 8.0, ab.left + 24.0, cy + 8.0);
+    let fechar = quente(&clique) && !fixada;
+    if !fechar {
+        if let Some(b) = icone_do_site(&url, Some(id)) {
+            desenha_bmp(&b, ic, if ativa { 1.0 } else { 0.85 });
+        } else {
+            glifo("\u{E774}", "i12", ic, tinta2(fundo));
+        }
+    }
+    let mut tc = tinta(fundo);
+    if !ativa {
+        tc.a = 0.8;
+    }
+    let dir = if som || mudo { ab.right - 30.0 } else { ab.right - 8.0 };
+    text(&titulo, tf("abaL"), rf(ab.left + 32.0, ab.top, dir, ab.bottom), tc);
+    hit(clique, Acao::Aba(i));
+    if som || mudo {
+        alto_falante(rf(ab.right - 26.0, cy - 8.0, ab.right - 8.0, cy + 8.0), i, tinta(fundo));
+    }
+    if fechar {
+        if quente(&ic) {
+            fill(ic, col(0.0, 0.0, 0.0, 0.1), 4.0);
+        }
+        glifo("\u{E711}", "i11", ic, tinta2(fundo));
+        hit(ic, Acao::FecharAba(i));
+    }
+}
+
 /// as posições das abas na barra: as fixadas são quadradinhas (só o ícone), as outras dividem o resto
 fn posicoes_abas(x0: f32, x1: f32) -> Vec<(f32, f32)> {
     let n = a().abas.len();
@@ -2362,13 +2479,13 @@ fn ajustes(p: RectF) {
             );
         }
         1 => {
-            caixa(&mut y, &t("Appearance"), &[ln(t("Use Liquid Glass"), b(aj.liquid_glass), 62), ln(t("Show Settings Button in Toolbar"), b(aj.botao_ajustes), 64), ln(t("Sidebar"), if aj.lateral_sobre { t("Over the Page") } else { t("Beside the Page") }, 63)]);
+            caixa(&mut y, &t("Appearance"), &[ln(t("Use Liquid Glass"), b(aj.liquid_glass), 62), ln(t("Show Settings Button in Toolbar"), b(aj.botao_ajustes), 64), ln(t("Sidebar"), if aj.lateral_sobre { t("Over the Page") } else { t("Beside the Page") }, 63), ln(t("Darken websites in Dark Mode"), b(crate::paginas_escuras::escolha().todos), 65)]);
             nota(&mut y, &t("Off: Safari uses frosted glass without the liquid lens and springs, even when Liquid animations are on in System Settings."));
             caixa(
                 &mut y,
                 &t("Tabs"),
                 &[
-                    ln(t("Tab layout"), if aj.layout == "compacto" { t("Compact") } else { t("Separate") }, 1),
+                    ln(t("Tab layout"), match aj.layout.as_str() { "compacto" => t("Compact"), "vertical" => t("Vertical"), _ => t("Separate") }, 1),
                     ln(t("Always show tab bar"), b(aj.sempre_barra_abas), 2),
                     ln(t("Show color in tab bar"), b(aj.cor_na_barra), 3),
                     ln(t("Show Favorites Bar"), b(aj.barra_favoritos), 5),
@@ -2678,10 +2795,10 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
             }
         }
         1 => {
-            let c = aj.layout == "compacto";
-            let id = menu_em(r, &[Item::new(t("Separate"), 1).checked(!c), Item::new(t("Compact"), 2).checked(c)]);
+            let (c, v) = (aj.layout == "compacto", aj.layout == "vertical");
+            let id = menu_em(r, &[Item::new(t("Separate"), 1).checked(!c && !v), Item::new(t("Compact"), 2).checked(c), Item::new(t("Vertical"), 3).checked(v)]);
             if id > 0 {
-                a().ajustes.layout = if id == 2 { "compacto".into() } else { "separado".into() };
+                a().ajustes.layout = ["separado", "compacto", "vertical"][(id - 1) as usize].into();
             }
         }
         2 => aj.sempre_barra_abas = !aj.sempre_barra_abas,
@@ -2747,6 +2864,7 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
         58 => aj.pip_auto = !aj.pip_auto,
         // vale na hora: o próximo quadro já sai com (ou sem) o vidro do rust-glass e as molas
         62 => aj.liquid_glass = !aj.liquid_glass,
+        65 => crate::paginas_escuras::alternar_todos(),
         64 => {
             aj.botao_ajustes = !aj.botao_ajustes;
             animar("engrenagem", 420);
@@ -5130,7 +5248,11 @@ fn previa_aba() {
     let Some(png) = a().abas.get(i).and_then(|t| t.miniatura.clone()) else { return };
     let s_ = sc();
     let (w, h) = ((260.0 * s_) as i32, (170.0 * s_) as i32);
-    let pt0 = to_screen(a().hwnd, ((r.left + r.right) / 2.0 * s_) as i32 - w / 2, ((r.bottom + 6.0) * s_) as i32);
+    let pt0 = if coluna(&layout().abas) {
+        to_screen(a().hwnd, ((r.right + 14.0) * s_) as i32, (r.top * s_) as i32)
+    } else {
+        to_screen(a().hwnd, ((r.left + r.right) / 2.0 * s_) as i32 - w / 2, ((r.bottom + 6.0) * s_) as i32)
+    };
     let chave = (i, png.len(), w, pt0.x, pt0.y);
     if *PREVIA_FEITA.get() == Some(chave) {
         return;
