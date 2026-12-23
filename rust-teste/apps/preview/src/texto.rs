@@ -16,15 +16,25 @@ impl Palavra {
     fn letras(&self) -> usize {
         self.texto.chars().count()
     }
-    /// o x do limite antes da letra `n` (as letras dividem o retângulo por igual)
+    /// o x do limite antes da letra `n`. O leitor só dá o retângulo da palavra: cada letra leva um pedaço na
+    /// proporção da sua largura aproximada.
     fn x(&self, n: usize) -> f32 {
-        let t = self.letras().max(1);
-        self.x0 + (self.x1 - self.x0) * n.min(t) as f32 / t as f32
+        let total: f32 = self.texto.chars().map(peso).sum();
+        let antes: f32 = self.texto.chars().take(n).map(peso).sum();
+        self.x0 + (self.x1 - self.x0) * antes / total.max(0.001)
     }
     fn letra_em(&self, x: f32) -> usize {
-        let t = self.letras();
-        let w = (self.x1 - self.x0).max(0.001);
-        (((x - self.x0) / w * t as f32).round().max(0.0) as usize).min(t)
+        (0..=self.letras()).min_by(|&a, &b| (self.x(a) - x).abs().total_cmp(&(self.x(b) - x).abs())).unwrap_or(0)
+    }
+}
+/// a largura de uma letra, mais ou menos, comparada com a de um "a"
+fn peso(c: char) -> f32 {
+    match c {
+        'i' | 'l' | 'j' | '.' | ',' | ':' | ';' | '\'' | '!' | '|' => 0.5,
+        'f' | 't' | 'r' | 'I' | '(' | ')' | '[' | ']' | '-' => 0.7,
+        'm' | 'w' | 'M' | 'W' | '@' => 1.5,
+        c if c.is_uppercase() => 1.2,
+        _ => 1.0,
     }
 }
 
@@ -220,7 +230,8 @@ mod testes {
     fn marcas_por_linha() {
         let p = pagina(&["Hello big world", "second line"]);
         assert_eq!(marcas(&p, (0, 0), (0, 5)), vec![(0.0, 0.0, 50.0, 12.0)]);
-        assert_eq!(marcas(&p, (1, 1), (3, 2)), vec![(70.0, 0.0, 150.0, 12.0), (0.0, 20.0, 20.0, 32.0)]);
+        // o "i" é estreito: o "b" de "big" leva 12 dos 30
+        assert_eq!(marcas(&p, (1, 1), (3, 2)), vec![(72.0, 0.0, 150.0, 12.0), (0.0, 20.0, 20.0, 32.0)]);
     }
 
     #[test]
