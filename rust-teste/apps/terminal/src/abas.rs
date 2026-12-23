@@ -16,6 +16,7 @@ pub struct Aba {
     ps: Parser,
     reply: String,
     view: i32,
+    view_cima: i32,
     has_sel: bool,
     sel_a: POINT,
     sel_b: POINT,
@@ -60,6 +61,7 @@ fn troca(i: usize) {
     std::mem::swap(&mut app.ps, &mut t.ps);
     std::mem::swap(&mut app.reply, &mut t.reply);
     std::mem::swap(&mut app.view, &mut t.view);
+    std::mem::swap(&mut app.view_cima, &mut t.view_cima);
     std::mem::swap(&mut app.has_sel, &mut t.has_sel);
     std::mem::swap(&mut app.sel_a, &mut t.sel_a);
     std::mem::swap(&mut app.sel_b, &mut t.sel_b);
@@ -221,6 +223,10 @@ pub fn saida(id: u32, dados: &[u8]) {
     if a().view > 0 {
         // olhando o histórico: fica parado
         a().view = hist_count().min(a().view + (a().scr.history.len() as i32 - hb as i32));
+    }
+    if a().dividido && a().view_cima > 0 {
+        // o painel de cima também não anda com a saída nova
+        a().view_cima = hist_count().min(a().view_cima + (a().scr.history.len() as i32 - hb as i32));
     }
     let mudou = a().scr.cwd != antes;
     if i != atual {

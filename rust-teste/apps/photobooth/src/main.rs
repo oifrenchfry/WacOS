@@ -1,6 +1,6 @@
 //! Photo Booth: a câmera ao vivo em tamanho grande, a barra de baixo do Mac (os três modos à esquerda: uma foto, quatro
-//! fotos rápidas e vídeo; o botão vermelho no meio; e, onde o Mac tem o botão Efeitos, nada: o WacOS não tem efeitos
-//! nem filtros, pedido do usuário) e a faixa das fotos e vídeos tirados embaixo. Clicar numa miniatura mostra o item
+//! fotos rápidas e vídeo; o botão vermelho no meio; e o botão Efeitos à direita, com a grade 3 x 3 de prévias ao vivo,
+//! em duas páginas, como no Mac: efeitos.rs) e a faixa das fotos e vídeos tirados embaixo. Clicar numa miniatura mostra o item
 //! grande, com Compartilhar e Apagar. Contagem 3-2-1, flash branco e som do obturador são opcionais (menu Câmera);
 //! a imagem sai espelhada como no Mac (Visualizar > Espelhar).
 //!
@@ -10,15 +10,17 @@
 //! Teste sem câmera (nada abre a câmera nem o microfone no modo foto):
 //!   WacOSPhotoBooth --foto saida.png [--estilo sequoia|tahoe|golden|leopard|system1] [--tema claro|escuro]
 //!                   [--foto-tamanho 900x700] [--foto-escala 2] [--foto-estado ao-vivo|quatro|video|contagem|gravando|
-//!                   em-quatro|ver|ver-video|sem-camera|em-uso|negada|iniciando]
+//!                   em-quatro|ver|ver-video|sem-camera|em-uso|negada|iniciando|efeitos|distorcoes|redemoinho]
 //! O quadro da câmera é sintético (biblioteca::quadro_sintetico) e a faixa mostra itens sintéticos.
 #![windows_subsystem = "windows"]
 
 mod biblioteca;
 mod camera;
+mod efeitos;
 
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use biblioteca::Item;
@@ -63,6 +65,11 @@ enum H {
     Tentar,
     Privacidade,
     Tocar,
+    /// abre e fecha a grade de efeitos
+    Efeitos,
+    /// a casa da grade (índice em efeitos::NOMES)
+    Efeito(usize),
+    Pagina(usize),
 }
 
 #[derive(Default)]
@@ -127,8 +134,41 @@ struct App {
     iniciado: bool,
     /// o item grande que não deu para abrir (não tenta de novo a cada desenho)
     ver_falhou: String,
+    /// a grade de efeitos aberta, na página 0 ou 1
+    grade: Option<usize>,
 }
 static A: Global<Option<App>> = Global::new(None);
+/// o efeito escolhido e se a grade está aberta (lidos pela thread da câmera)
+static EFEITO: AtomicUsize = AtomicUsize::new(0);
+static GRADE: AtomicBool = AtomicBool::new(false);
+
+/// com a grade aberta o quadro fica cru, para as nove prévias
+fn filtrar(q: &mut Quadro) {
+    let e = EFEITO.load(Ordering::Relaxed);
+    if e == 0 || GRADE.load(Ordering::Relaxed) {
+        return;
+    }
+    thread_local!(static ANTES: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) });
+    ANTES.with(|a| {
+        let mut a = a.borrow_mut();
+        a.clone_from(&q.px);
+        efeitos::aplicar(e, q.w as usize, q.h as usize, &a, &mut q.px);
+    });
+}
+fn abrir_grade(pagina: Option<usize>) {
+    if pagina.is_some() && (ocupado() || !pronto() || a().sel >= 0) {
+        return;
+    }
+    a().grade = pagina;
+    GRADE.store(pagina.is_some(), Ordering::Relaxed);
+    atualizar_menu();
+    invalidate();
+}
+fn escolher_efeito(e: usize) {
+    EFEITO.store(e, Ordering::Relaxed);
+    a().bmp_n = 0;
+    abrir_grade(None);
+}
 fn a() -> &'static mut App {
     A.get().as_mut().unwrap()
 }
@@ -176,7 +216,9 @@ fn fechar_camera() {
 /// o quadro de agora (do modo foto, o sintético)
 fn quadro_atual() -> Option<Quadro> {
     if let Some(q) = &a().sintetico {
-        return Some(q.clone());
+        let mut q = q.clone();
+        filtrar(&mut q);
+        return Some(q);
     }
     let c = a().cam.as_ref()?;
     let q = c.quadro.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -217,6 +259,9 @@ fn ocupado() -> bool {
 
 /// o botão vermelho: conforme o modo, tira a foto, as quatro, ou começa/para o vídeo
 fn obturador() {
+    if a().grade.is_some() {
+        return;
+    }
     if a().sel >= 0 {
         voltar_ao_vivo();
         return;
@@ -328,6 +373,9 @@ fn sel_item() -> Option<Item> {
     usize::try_from(a().sel).ok().and_then(|i| a().itens.get(i)).cloned()
 }
 fn selecionar(i: i32) {
+    if a().grade.is_some() {
+        abrir_grade(None);
+    }
     if ocupado() || i < 0 || i as usize >= a().itens.len() {
         return;
     }
@@ -592,6 +640,10 @@ fn paint_prev(r: RectF) {
         paint_estado(r);
         return;
     }
+    if let Some(pagina) = a().grade {
+        paint_grade(r, pagina);
+        return;
+    }
     atualizar_bitmap();
     let esp = a().espelhar;
     // as quatro fotos rápidas: a prévia em 2 x 2, as já tiradas paradas e a câmera no quadrante da vez
@@ -623,13 +675,39 @@ fn paint_prev(r: RectF) {
     }
 }
 
+/// a grade 3 x 3: a câmera ao vivo com um efeito em cada casa (o Normal no meio)
+fn paint_grade(r: RectF, pagina: usize) {
+    let Some(q) = quadro_atual() else { return };
+    let (cw, ch) = ((r.right - r.left) / 3.0, (r.bottom - r.top) / 3.0);
+    let nw = 320usize.min(q.w.max(1) as usize);
+    let nh = (nw * q.h as usize / q.w.max(1) as usize).max(1);
+    let mini = efeitos::reduzir(q.w as usize, q.h as usize, &q.px, nw, nh);
+    let mut saida = vec![0u8; mini.len()];
+    let atual = EFEITO.load(Ordering::Relaxed);
+    let esp = a().espelhar;
+    for (k, &e) in efeitos::PAGINAS[pagina].iter().enumerate() {
+        let casa = rf(r.left + (k % 3) as f32 * cw + 2.0, r.top + (k / 3) as f32 * ch + 2.0, r.left + (k % 3 + 1) as f32 * cw - 2.0, r.top + (k / 3 + 1) as f32 * ch - 2.0);
+        efeitos::aplicar(e, nw, nh, &mini, &mut saida);
+        if let Some(b) = unsafe { bitmap_bgra(app2d::rt(), nw as u32, nh as u32, &saida) } {
+            unsafe { desenha_bitmap(&b, casa, esp, true, 1.0, 1.0) };
+        }
+        if e == atual {
+            stroke_rect(casa, rgb(255, 204, 0, 1.0), 0.0, 3.0);
+        }
+        let nome = rf((casa.left + casa.right) / 2.0 - 70.0, casa.bottom - 24.0, (casa.left + casa.right) / 2.0 + 70.0, casa.bottom - 5.0);
+        fill(nome, rgb(0, 0, 0, 0.55), 9.5);
+        text(&tr(efeitos::NOMES[e]), tf("msg"), nome, rgb(255, 255, 255, 1.0));
+        hit(H::Efeito(e), casa);
+    }
+}
+
 /// o grupo dos três modos (à esquerda da barra)
 fn paint_modos(barra: RectF, txt: Cor, gray: Cor) {
     let d = dark();
     let cy = (barra.top + barra.bottom) / 2.0;
     let (cw, alt) = (36.0, 28.0);
     let g = rf(barra.left + 16.0, cy - alt / 2.0, barra.left + 16.0 + cw * 3.0 + 4.0, cy + alt / 2.0);
-    let ativo = !ocupado() && a().sel < 0;
+    let ativo = !ocupado() && a().sel < 0 && a().grade.is_none();
     let leo = comum::semaforo::leopard();
     if comum::tema::vidro() {
         glass_button_radius(g, d, false, alt / 2.0);
@@ -748,13 +826,25 @@ fn paint_barra(r: RectF, txt: Cor, gray: Cor) {
     fill(rf(r.left, r.top, r.right, r.top + 0.5), if comum::semaforo::system1() { rgb(0, 0, 0, 1.0) } else { linha }, 0.0);
     paint_modos(r, txt, gray);
     let c = centro(r);
-    if a().conta > 0 {
+    if let Some(pagina) = a().grade {
+        // no lugar do obturador, as duas páginas da grade (os pontos, como no Mac)
+        for i in 0..efeitos::PAGINAS.len() {
+            let p = pt(c.x - 12.0 + i as f32 * 24.0, c.y);
+            circle(p, 4.5, if i == pagina { txt } else { gray }, true, 0.0);
+            hit(H::Pagina(i), rf(p.x - 11.0, p.y - 13.0, p.x + 11.0, p.y + 13.0));
+        }
+    } else if a().conta > 0 {
         paint_contagem(c, txt, gray);
     } else {
         paint_obturador(c);
     }
-    // à direita, onde o Mac tem o botão Efeitos: nada. Só aparecem Compartilhar/Apagar com um item aberto, e o tempo
-    // do vídeo durante a gravação.
+    // à direita o botão Efeitos; com um item aberto, Compartilhar/Apagar no lugar dele. Durante a gravação, o tempo.
+    if a().sel < 0 && !ocupado() && pronto() {
+        let b = rf(r.right - 16.0 - 92.0, c.y - 14.0, r.right - 16.0, c.y + 14.0);
+        let papel = if a().grade.is_some() { comum::kit::Papel::Principal } else { comum::kit::Papel::Plano };
+        comum::kit::Botao::novo(b, &tr("Efeitos"), papel).desenhar();
+        hit(H::Efeitos, b);
+    }
     if let Some(t0) = a().gravando {
         let s = a().gravando_foto.unwrap_or_else(|| t0.elapsed().as_secs() as u32);
         let t = format!("{}:{:02}", s / 60, s % 60);
@@ -910,6 +1000,7 @@ mod cmd {
     pub const CONTAGEM: u16 = 131;
     pub const FLASH: u16 = 132;
     pub const SOM: u16 = 133;
+    pub const EFEITOS: u16 = 134;
     pub const CAM0: u16 = 140; // 140..
 }
 fn item(m: HMENU, id: u16, texto: &str, atalho: &str) {
@@ -949,6 +1040,7 @@ fn menu_global() {
         }
         if let Ok(m) = CreatePopupMenu() {
             item(m, ESPELHAR, &tr("Espelhar"), "");
+            item(m, EFEITOS, &tr("Efeitos"), "");
             sep(m);
             item(m, MODO0, &tr("Tirar Uma Foto"), "");
             item(m, MODO0 + 1, &tr("Tirar Quatro Fotos Rápidas"), "");
@@ -1059,6 +1151,7 @@ fn comando(id: u16) {
         FLASH => alternar(&mut a().flash, "photobooth_flash"),
         SOM => alternar(&mut a().som, "photobooth_som"),
         TIRAR => obturador(),
+        EFEITOS => abrir_grade(if a().grade.is_some() { None } else { Some(0) }),
         x if (MODO0..MODO0 + 3).contains(&x) => trocar_modo(MODOS[(x - MODO0) as usize]),
         x if x >= CAM0 && ((x - CAM0) as usize) < a().cams.len() => {
             let l = a().cams[(x - CAM0) as usize].link.clone();
@@ -1097,6 +1190,9 @@ fn clique(h: HWND, x: f32, y: f32) {
             shell_open("ms-settings:privacy-webcam", None);
         }
         H::Tocar => abrir_item(),
+        H::Efeitos => abrir_grade(if a().grade.is_some() { None } else { Some(0) }),
+        H::Efeito(e) => escolher_efeito(e),
+        H::Pagina(p) => abrir_grade(Some(p)),
     }
     invalidate();
 }
@@ -1264,6 +1360,10 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 let k = w_.0 as u16;
                 if ctrl && k == 'W' as u16 {
                     let _ = DestroyWindow(h);
+                } else if a().grade.is_some() && k == VK_ESCAPE.0 {
+                    abrir_grade(None);
+                } else if a().grade.is_some() && (k == VK_LEFT.0 || k == VK_RIGHT.0) {
+                    abrir_grade(Some((k == VK_RIGHT.0) as usize));
                 } else if (ctrl && k == 'T' as u16) || k == VK_RETURN.0 || k == VK_SPACE.0 {
                     obturador();
                 } else if k == VK_ESCAPE.0 {
@@ -1329,6 +1429,9 @@ fn preparar_foto() {
     match arg_valor("--foto-estado").as_deref().unwrap_or("ao-vivo") {
         "quatro" => a().modo = Modo::Quatro,
         "video" => a().modo = Modo::Video,
+        "efeitos" => a().grade = Some(0),
+        "distorcoes" => a().grade = Some(1),
+        "redemoinho" => EFEITO.store(11, Ordering::Relaxed),
         "em-quatro" => {
             // as quatro fotos rápidas no meio: duas já tiradas, a câmera no terceiro quadrante
             a().modo = Modo::Quatro;
@@ -1370,6 +1473,7 @@ fn main() {
     if !app2d::init() {
         std::process::exit(1);
     }
+    let _ = camera::FILTRO.set(filtrar);
     let aj = ajustes::ler_padrao();
     let modo = match aj.get("photobooth_modo").map(|s| s.as_str()) {
         Some("1") => Modo::Quatro,
@@ -1416,6 +1520,7 @@ fn main() {
         menu_editar: HMENU::default(),
         iniciado: false,
         ver_falhou: String::new(),
+        grade: None,
     });
     if modo_foto() {
         // o modo foto parte sempre dos padrões (não depende dos ajustes de quem roda o teste)

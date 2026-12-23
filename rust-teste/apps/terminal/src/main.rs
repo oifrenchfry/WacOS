@@ -7,6 +7,7 @@
 #![windows_subsystem = "windows"]
 
 mod abas;
+mod perfis;
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -65,8 +66,6 @@ const FOTO_SESSAO: &str = concat!(
 
 // cores do perfil "Básico" escuro do Terminal (16 cores ANSI do macOS)
 const ANSI: [u32; 16] = [0x000000, 0x990000, 0x00A600, 0x999900, 0x0000B2, 0xB200B2, 0x00A6B2, 0xBFBFBF, 0x666666, 0xE50000, 0x00D900, 0xE5E500, 0x0000FF, 0xE500E5, 0x00E5E5, 0xE5E5E5];
-const DEF_FG: u32 = 0xF2F2F2;
-const DEF_BG: u32 = 0x1E1E1E;
 const F_DEFAULT: u32 = 0xFF000000;
 
 const A_BOLD: u8 = 1;
@@ -429,6 +428,10 @@ struct App {
     atual: usize,
     proximo_id: u32,
     alvo: abas::Alvo,
+    /// Dividir Painel: em cima o histórico, embaixo o shell, como no Terminal do Mac
+    dividido: bool,
+    /// quantas linhas o painel de cima está acima da tela de agora
+    view_cima: i32,
 }
 static A: Global<Option<App>> = Global::new(None);
 fn a() -> &'static mut App {
@@ -968,7 +971,7 @@ fn palette256(i: u32) -> u32 {
 }
 fn resolve(c: u32, fg: bool) -> u32 {
     if c == F_DEFAULT {
-        return if fg { DEF_FG } else { DEF_BG };
+        return if fg { perfis::texto() } else { perfis::fundo() };
     }
     match c & 0xFF000000 {
         0x02000000 => c & 0xFFFFFF,
@@ -979,8 +982,31 @@ fn resolve(c: u32, fg: bool) -> u32 {
 fn cols_for(wd: f32) -> i32 {
     20.max(((wd - 2.0 * PAD_X - 6.0) / a().cw) as i32)
 }
+/// a altura do painel de cima (0 sem a divisão)
+fn altura_cima() -> f32 {
+    if a().dividido {
+        ((client().1 - abas::topo()) * 0.45).floor().max(0.0)
+    } else {
+        0.0
+    }
+}
+/// onde começa o painel do shell
+fn topo_texto() -> f32 {
+    abas::topo() + altura_cima()
+}
+fn linhas_cima() -> i32 {
+    (((altura_cima() - PAD_Y) / a().ch) as i32).max(1)
+}
 fn rows_for(h: f32) -> i32 {
-    5.max(((h - abas::topo() - 2.0 * PAD_Y) / a().ch) as i32)
+    5.max(((h - topo_texto() - 2.0 * PAD_Y) / a().ch) as i32)
+}
+fn dividir() {
+    a().dividido = !a().dividido;
+    a().has_sel = false;
+    apply_size();
+    // o painel de cima começa mostrando o que vem logo antes do de baixo
+    a().view_cima = if a().dividido { linhas_cima().min(hist_count()) } else { 0 };
+    invalidate();
 }
 fn title_text() -> String {
     let mut dir = a().scr.cwd.clone();
@@ -1138,18 +1164,10 @@ fn push_char(s: &mut Vec<u16>, ch: char) {
     let mut b = [0u16; 2];
     s.extend_from_slice(ch.encode_utf16(&mut b));
 }
-unsafe fn render_into(rt: &ID2D1RenderTarget) {
-    let (sw, sh) = client();
-    rt.Clear(Some(&hexc(DEF_BG, 1.0)));
-    let Ok(br) = rt.CreateSolidColorBrush(&hexc(DEF_FG, 1.0), None) else { return };
+/// as linhas `first..first+rows` (histórico + tela) a partir de `y0`
+unsafe fn desenha_linhas(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, first: i32, rows: i32, cols: i32, y0: f32) {
     let (cw, chh, base) = (a().cw, a().ch, a().base);
-    // ---- texto
-    let hist = hist_count();
-    let first = hist - a().view;
-    let topo = abas::topo();
-    let (x0, y0) = (PAD_X, topo + PAD_Y);
-    rt.PushAxisAlignedClip(&rf(0.0, topo, sw, sh), D2D1_ANTIALIAS_MODE_ALIASED);
-    let (rows, cols) = (a().scr.rows, a().scr.cols);
+    let x0 = PAD_X;
     for r in 0..rows {
         let Some(l) = line_at(first + r) else { continue };
         let y = y0 + r as f32 * chh;
@@ -1166,10 +1184,10 @@ unsafe fn render_into(rt: &ID2D1RenderTarget) {
             let q = rf(x0 + c as f32 * cw, y, x0 + e as f32 * cw, y + chh);
             if sel {
                 br.SetColor(&if a().active { col(0.30, 0.45, 0.75, 0.85) } else { col(1.0, 1.0, 1.0, 0.20) });
-                rt.FillRectangle(&q, &br);
-            } else if bg != DEF_BG {
+                rt.FillRectangle(&q, br);
+            } else if bg != perfis::fundo() {
                 br.SetColor(&hexc(bg, 1.0));
-                rt.FillRectangle(&q, &br);
+                rt.FillRectangle(&q, br);
             }
             c = e;
         }
@@ -1207,19 +1225,42 @@ unsafe fn render_into(rt: &ID2D1RenderTarget) {
             let ch0 = l[c].ch as u32;
             if (0x2580..=0x259F).contains(&ch0) {
                 br.SetColor(&hexc(fg, if at & A_DIM != 0 { 0.6 } else { 1.0 }));
-                bloco(rt, &br, ch0, x0 + c as f32 * cw, y, x0 + (c + 1) as f32 * cw, y + chh);
+                bloco(rt, br, ch0, x0 + c as f32 * cw, y, x0 + (c + 1) as f32 * cw, y + chh);
             } else if run.iter().any(|&u| u != b' ' as u16) {
                 br.SetColor(&hexc(fg, if at & A_DIM != 0 { 0.6 } else { 1.0 }));
                 let tf = if at & A_BOLD != 0 { &a().tf_mono_b } else { &a().tf_mono };
-                rt.DrawText(&run, tf, &rf(x0 + c as f32 * cw, y, x0 + (e + 2) as f32 * cw, y + chh), &br, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+                rt.DrawText(&run, tf, &rf(x0 + c as f32 * cw, y, x0 + (e + 2) as f32 * cw, y + chh), br, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
             }
             if at & A_UNDER != 0 {
                 br.SetColor(&hexc(fg, 1.0));
-                ln(rt, &br, x0 + c as f32 * cw, y + base + 1.5, x0 + e as f32 * cw, y + base + 1.5, 1.0);
+                ln(rt, br, x0 + c as f32 * cw, y + base + 1.5, x0 + e as f32 * cw, y + base + 1.5, 1.0);
             }
             c = e.max(c + 1);
         }
     }
+}
+unsafe fn render_into(rt: &ID2D1RenderTarget) {
+    let (sw, sh) = client();
+    rt.Clear(Some(&hexc(perfis::fundo(), 1.0)));
+    let Ok(br) = rt.CreateSolidColorBrush(&hexc(perfis::texto(), 1.0), None) else { return };
+    let (cw, chh) = (a().cw, a().ch);
+    // ---- texto
+    let hist = hist_count();
+    let first = hist - a().view;
+    if a().dividido {
+        let (cima, fim) = (abas::topo(), topo_texto());
+        rt.PushAxisAlignedClip(&rf(0.0, cima, sw, fim), D2D1_ANTIALIAS_MODE_ALIASED);
+        let v = a().view_cima.min(hist);
+        desenha_linhas(rt, &br, hist - v, linhas_cima() + 1, a().scr.cols, cima + PAD_Y);
+        rt.PopAxisAlignedClip();
+        br.SetColor(&col(0.5, 0.5, 0.5, 0.8));
+        ln(rt, &br, 0.0, fim - 0.5, sw, fim - 0.5, 1.0);
+    }
+    let topo = topo_texto();
+    let (x0, y0) = (PAD_X, topo + PAD_Y);
+    rt.PushAxisAlignedClip(&rf(0.0, topo, sw, sh), D2D1_ANTIALIAS_MODE_ALIASED);
+    let (rows, cols) = (a().scr.rows, a().scr.cols);
+    desenha_linhas(rt, &br, first, rows, cols, y0);
     // cursor: bloco cinza (vazado quando a janela não está ativa), só na tela de baixo
     if a().scr.cursor_visible && a().view == 0 {
         let (cx, cy) = (x0 + a().scr.cx as f32 * cw, y0 + a().scr.cy as f32 * chh);
@@ -1233,7 +1274,7 @@ unsafe fn render_into(rt: &ID2D1RenderTarget) {
                     if cell.ch != ' ' {
                         let mut t = Vec::new();
                         push_char(&mut t, cell.ch);
-                        br.SetColor(&hexc(DEF_BG, 1.0));
+                        br.SetColor(&hexc(perfis::fundo(), 1.0));
                         rt.DrawText(&t, &a().tf_mono, &rf(cx, cy, cx + cw * 2.0, cy + chh), &br, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
                     }
                 }
@@ -1248,7 +1289,7 @@ unsafe fn render_into(rt: &ID2D1RenderTarget) {
         let total = (hist + rows) as f32;
         let th = (h * rows as f32 / total).max(24.0);
         let ty = topo + (h - th) * (1.0 - a().view as f32 / hist as f32);
-        br.SetColor(&col(1.0, 1.0, 1.0, 0.35));
+        br.SetColor(&hexc(perfis::texto(), 0.35));
         rt.FillRoundedRectangle(&rr(rf(sw - 9.0, ty + 2.0, sw - 3.0, ty + th - 2.0), 3.0, 3.0), &br);
     }
     rt.PopAxisAlignedClip();
@@ -1385,10 +1426,13 @@ fn apply_size() {
 // ---- seleção, copiar e colar
 fn cell_at(px: i32, py: i32) -> POINT {
     let s = scale();
-    let (x, y) = (px as f32 / s - PAD_X, py as f32 / s - abas::topo() - PAD_Y);
+    let y_janela = py as f32 / s;
+    let cima = a().dividido && y_janela < topo_texto();
+    let (inicio, view, linhas) = if cima { (abas::topo(), a().view_cima.min(hist_count()), linhas_cima()) } else { (topo_texto(), a().view, a().scr.rows) };
+    let (x, y) = (px as f32 / s - PAD_X, y_janela - inicio - PAD_Y);
     let c = ((x / a().cw).round() as i32).clamp(0, a().scr.cols);
-    let r = ((y / a().ch).floor() as i32).clamp(0, a().scr.rows - 1);
-    POINT { x: c, y: hist_count() - a().view + r }
+    let r = ((y / a().ch).floor() as i32).clamp(0, linhas - 1);
+    POINT { x: c, y: hist_count() - view + r }
 }
 /// Mouse reporting (DECSET 1000/1002/1003). Shift bypasses it to select text, as in Terminal.app.
 unsafe fn mouse_report(button: u8, px: i32, py: i32, press: bool) -> bool {
@@ -1396,7 +1440,10 @@ unsafe fn mouse_report(button: u8, px: i32, py: i32, press: bool) -> bool {
         return false;
     }
     let s = scale();
-    let (x, y) = (px as f32 / s - PAD_X, py as f32 / s - abas::topo() - PAD_Y);
+    let (x, y) = (px as f32 / s - PAD_X, py as f32 / s - topo_texto() - PAD_Y);
+    if a().dividido && y < -PAD_Y {
+        return false; // o painel de cima é só para ler e selecionar
+    }
     let col = ((x / a().cw).floor() as i32).clamp(0, a().scr.cols - 1);
     let row = ((y / a().ch).floor() as i32).clamp(0, a().scr.rows - 1);
     let mut b = button as i32;
@@ -1482,6 +1529,7 @@ fn select_all() {
 }
 fn context_menu(screen: POINT) {
     use ctxmenu::Item;
+    let perfis_: Vec<Item> = perfis::PERFIS.iter().enumerate().map(|(i, p)| Item::new(tr(p.0), 20 + i as i32).checked(i == perfis::atual())).collect();
     let id = ctxmenu::show_items(
         a().hwnd,
         screen,
@@ -1494,6 +1542,9 @@ fn context_menu(screen: POINT) {
             Item::sep(),
             Item::new(tr("Nova Aba"), 8).shortcut("Ctrl+Shift+T"),
             Item::new(tr("Fechar Aba"), 9).shortcut("Ctrl+Shift+W").disabled(!abas::varias()),
+            Item::sep(),
+            Item::new(tr(if a().dividido { "Fechar Painel Dividido" } else { "Dividir Painel" }), 10).shortcut("Ctrl+Shift+D"),
+            Item::new(tr("Perfil"), 0).sub(perfis_),
             Item::sep(),
             Item::new(tr("Nova Janela com o PowerShell"), 5),
             Item::new(tr("Nova Janela com o Prompt de Comando"), 6),
@@ -1512,6 +1563,12 @@ fn context_menu(screen: POINT) {
         5 => new_window(false),
         6 => new_window(true),
         8 => abas::nova(),
+        10 => dividir(),
+        x if (20..20 + perfis::PERFIS.len() as i32).contains(&x) => {
+            let nome = perfis::PERFIS[(x - 20) as usize].0;
+            perfis::usar(nome);
+            app2d::set_app_setting("terminal_perfil", nome);
+        }
         9 => abas::fechar(a().atual),
         7 => {
             let finder = exe_dir().join("WacOSFinder.exe");
@@ -1573,6 +1630,10 @@ fn special_key(vk: u16) -> bool {
             }
             0x54 => {
                 abas::nova();
+                return true;
+            }
+            0x44 => {
+                dividir();
                 return true;
             }
             0x57 => {
@@ -1866,6 +1927,11 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 let lines = (wheel_delta(w_) / 120.0) as i32 * 3;
                 let mut p = POINT { x: get_x_lparam(l), y: get_y_lparam(l) };
                 let _ = ScreenToClient(h, &mut p);
+                if a().dividido && (p.y as f32 / scale()) < topo_texto() {
+                    a().view_cima = (a().view_cima + lines).clamp(0, hist_count());
+                    invalidate();
+                    return LRESULT(0);
+                }
                 if lines != 0 && mouse_report(if lines > 0 { 64 } else { 65 }, p.x, p.y, true) {
                     for _ in 1..lines.abs() / 3 {
                         mouse_report(if lines > 0 { 64 } else { 65 }, p.x, p.y, true);
@@ -2117,6 +2183,7 @@ fn main() {
     if start.is_empty() {
         start = std::env::var("USERPROFILE").unwrap_or_default();
     }
+    perfis::usar(app2d::read_lines(&comum::data_path("ajustes.txt")).iter().rev().find_map(|l| l.strip_prefix("terminal_perfil=")).unwrap_or(""));
     // fontes: a do Mac se houver; célula = largura do "M" e altura da linha
     let pick = |nomes: &[&str], def: &str| nomes.iter().find(|n| app2d::has_font(n)).map(|n| n.to_string()).unwrap_or(def.to_string());
     let mono = pick(&["SF Mono", "Menlo", "Cascadia Mono", "Consolas"], "Consolas");
@@ -2177,6 +2244,8 @@ fn main() {
         mouse_down: false,
         shown: false,
         view: 0,
+        dividido: false,
+        view_cima: 0,
         selecting: false,
         has_sel: false,
         sel_a: POINT::default(),

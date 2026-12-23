@@ -5,7 +5,9 @@
 #![windows_subsystem = "windows"]
 
 mod busca;
+mod edicao;
 mod leitor;
+mod paginas;
 mod texto;
 
 use std::collections::VecDeque;
@@ -408,9 +410,39 @@ fn post_box<T>(m: u32, v: T) {
         }
     }
 }
+/// o erro do Windows de senha que falta ou está errada
+fn e_de_senha(e: &Error) -> bool {
+    e.code() == ERROR_INVALID_PASSWORD.to_hresult() || e.code().0 as u32 == 0x8007052B
+}
 fn open_pdf(path: &str) -> Result<PdfDocument> {
+    match open_pdf_windows(path) {
+        // o Windows não abre a cifra AES-256 do PDF 2.0 (0x80048040, mesmo com a senha certa): o lopdf decifra na
+        // memória, sem gravar nada no disco
+        Err(e) if !e_de_senha(&e) => match paginas::decifrar(std::path::Path::new(path), &edicao::senha()) {
+            paginas::Cifra::Aberto(b) => pdf_da_memoria(&b),
+            paginas::Cifra::Senha => Err(Error::from(ERROR_INVALID_PASSWORD.to_hresult())),
+            paginas::Cifra::Nao => Err(e),
+        },
+        r => r,
+    }
+}
+fn pdf_da_memoria(b: &[u8]) -> Result<PdfDocument> {
+    let ms = InMemoryRandomAccessStream::new()?;
+    let dw_ = comum::windows::Storage::Streams::DataWriter::CreateDataWriter(&ms)?;
+    dw_.WriteBytes(b)?;
+    dw_.StoreAsync()?.get()?;
+    dw_.DetachStream()?;
+    ms.Seek(0)?;
+    PdfDocument::LoadFromStreamAsync(&ms)?.get()
+}
+fn open_pdf_windows(path: &str) -> Result<PdfDocument> {
     let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.get()?;
-    PdfDocument::LoadFromFileAsync(&file)?.get()
+    let senha = edicao::senha();
+    if senha.is_empty() {
+        PdfDocument::LoadFromFileAsync(&file)?.get()
+    } else {
+        PdfDocument::LoadFromFileWithPasswordAsync(&file, &HSTRING::from(senha))?.get()
+    }
 }
 fn render_page(wic: &IWICImagingFactory, doc: &PdfDocument, page: i32, width: i32) -> Result<Option<(u32, u32, Vec<u8>)>> {
     let pg = doc.GetPage(page as u32)?;
@@ -458,7 +490,7 @@ fn pdf_thread() {
                     doc = Some(d);
                 }
                 Err(e) => {
-                    let senha = e.code() == ERROR_INVALID_PASSWORD.to_hresult() || e.code().0 as u32 == 0x8007052B;
+                    let senha = e_de_senha(&e);
                     info.error = tr(if senha { "O PDF tem senha." } else { "Não foi possível abrir o PDF." });
                 }
             }
@@ -511,6 +543,7 @@ fn open(path: &str) {
         return;
     }
     gif_para();
+    edicao::novo_documento();
     let a = a();
     a.pages.clear();
     a.path = path.to_string();
@@ -1258,6 +1291,7 @@ fn paint() {
                 draw_ann(&rt, &c, r, z);
             }
         }
+        edicao::pintar(&rt, &br);
         rt.PopAxisAlignedClip();
         a().thumb_hits.clear();
         if xs > 0.0 {
@@ -1623,6 +1657,7 @@ unsafe fn paint_ocr(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, dark: boo
 }
 
 fn scroll(dx: f32, dy: f32) {
+    edicao::commit();
     a().sx += dx;
     a().sy += dy;
     clamp_scroll();
@@ -1729,7 +1764,7 @@ fn imprimir() {
     }
     let app = a();
     let total = app.pages.len().max(1) as u32;
-    let path = app.path.clone();
+    let path = if app.pdf { edicao::arquivo() } else { app.path.clone() };
     let nome = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
     let pdf = app.pdf;
     let img = if pdf { Vec::new() } else { app.img_px.clone() };
@@ -1890,13 +1925,16 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_PV_INFO => {
                 let info = Box::from_raw(l.0 as *mut InfoResult);
                 if info.gen == a().gen {
-                    a().error = info.error;
+                    a().error = info.error.clone();
                     for (pw, ph) in info.sizes {
                         a().pages.push(Page { w: pw, h: ph, ..Default::default() });
                     }
+                    edicao::chegou(&info.error);
                     invalidate();
                 }
             }
+            edicao::WM_PV_CAMPO => edicao::mensagem_campo(w_.0 == 1, l.0),
+            edicao::WM_PV_SENHA => edicao::mensagem_senha(),
             leitor::WM_PV_PALAVRAS => busca::chegou(*Box::from_raw(l.0 as *mut leitor::Lido)),
             WM_CHAR => busca::letra(w_.0 as u16),
             WM_PV_PAGE => {
@@ -1972,6 +2010,7 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 if busca::clique(x, y, shift) {
                     return LRESULT(0);
                 }
+                edicao::commit();
                 if x < side_w() && y > TOOLH {
                     if let Some(i) = a().thumb_hits.iter().find(|t| y >= t.1.top && y < t.1.bottom).map(|t| t.0) {
                         go_page(i);
@@ -2035,6 +2074,9 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     a().cur = Ann { page: pg, tool, col: c, pts, text: String::new() };
                     a().drawing = true;
                     SetCapture(h);
+                    return LRESULT(0);
+                }
+                if edicao::clique(x, y) {
                     return LRESULT(0);
                 }
                 if busca::apertou(x, y, shift) {
@@ -2131,7 +2173,17 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     a().sign_capture = false;
                     invalidate();
                 } else {
-                    busca::menu(get_x_lparam(l), get_y_lparam(l));
+                    let (x, y) = (get_x_lparam(l) as f32 / sc(), get_y_lparam(l) as f32 / sc());
+                    let miniatura = (a().pdf && x < side_w() && y > TOOLH).then(|| a().thumb_hits.iter().find(|t| y >= t.1.top && y < t.1.bottom).map(|t| t.0)).flatten();
+                    match miniatura {
+                        Some(i) => edicao::menu_pagina(i as usize, get_x_lparam(l), get_y_lparam(l)),
+                        // sem seleção de texto, o clique direito na página tem os mesmos comandos da miniatura (sem a
+                        // barra lateral, é por aqui que se gira, move e apaga)
+                        None => match page_at(x, y).filter(|_| a().pdf && !a().markup && !busca::selecionado() && y > a().tb) {
+                            Some((pg, _)) => edicao::menu_pagina(pg as usize, get_x_lparam(l), get_y_lparam(l)),
+                            None => busca::menu(get_x_lparam(l), get_y_lparam(l)),
+                        },
+                    }
                 }
             }
             WM_PV_TEXTO => {
@@ -2158,7 +2210,9 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     let mut p = POINT::default();
                     let _ = GetCursorPos(&mut p);
                     let _ = ScreenToClient(h, &mut p);
-                    let c = if let Some(c) = busca::ponteiro(p.x as f32 / sc(), p.y as f32 / sc()) {
+                    let c = if !a().markup && edicao::sobre_campo(p.x as f32 / sc(), p.y as f32 / sc()) {
+                        IDC_HAND
+                    } else if let Some(c) = busca::ponteiro(p.x as f32 / sc(), p.y as f32 / sc()) {
                         c
                     } else if p.y as f32 / sc() > a().tb && !a().pages.is_empty() {
                         if a().markup {
@@ -2192,6 +2246,9 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 if app2d::key_down(VK_CONTROL.0) {
                     match k {
                         0x4F => open_dialog(),
+                        0x53 if edicao::alterado() => {
+                            edicao::salvar();
+                        }
                         0x53 => export(),
                         0x5A => {
                             if a().markup && a().anns.pop().is_some() {
@@ -2273,6 +2330,9 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 DragFinish(hd);
             }
             WM_CLOSE => {
+                if !edicao::pode_fechar() {
+                    return LRESULT(0);
+                }
                 if a().dirty && !a().anns.is_empty() {
                     let r = message_box(&tr("Exportar a marcação antes de fechar?"), &tr("Pré-Visualização"), MB_YESNOCANCEL | MB_ICONWARNING);
                     if r == IDCANCEL {

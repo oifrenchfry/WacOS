@@ -1368,6 +1368,10 @@ fn nota_recente() -> Option<NotaW> {
         let t = String::from_utf8_lossy(b);
         let Some(sep) = t.find("\n---\n") else { continue };
         let (mut pasta, mut modif) = (String::new(), 0u64);
+        // as bloqueadas não aparecem no widget (o corpo é cifrado)
+        if t[..sep].lines().any(|l| l.trim_end_matches('\r') == "trancada=1") {
+            continue;
+        }
         for l in t[..sep].lines() {
             match l.trim_end_matches('\r').split_once('=') {
                 Some(("pasta", v)) => pasta = v.to_string(),
