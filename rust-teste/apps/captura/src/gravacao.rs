@@ -89,7 +89,8 @@ pub fn comecar(j: &Job) {
     unsafe {
         let _ = DwmFlush(); // a barra e o escurecido já saíram da tela
     }
-    let g = gravar::iniciar(gravar::Pedido { monitor: m.h.0 as isize, recorte: offset(r, -m.rc.left, -m.rc.top), caminho }, a().msg, WM_APP_GRAVOU);
+    let c = &a().cfg;
+    let g = gravar::iniciar(gravar::Pedido { monitor: m.h.0 as isize, recorte: offset(r, -m.rc.left, -m.rc.top), caminho, som: c.som, microfone: c.microfone }, a().msg, WM_APP_GRAVOU);
     let (bw, bh) = ((132.0 * m.sc) as i32, (34.0 * m.sc) as i32);
     let mut botao = Layer::default();
     if botao.create(w!("SequoiaCapturaParar"), Some(botao_proc), bw, bh, WS_EX_NOACTIVATE) {
@@ -119,6 +120,9 @@ pub fn parar() {
     }
     let p = wz(&r.caminho);
     unsafe { SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, Some(p.as_ptr() as *const c_void), None) };
+    if r.sem_som {
+        app2d::message_box(&tr("O vídeo foi salvo, mas o Windows não deixou gravar o som pedido. Verifique o dispositivo de som e o acesso ao microfone."), &tr("Captura de Tela"), MB_OK | MB_ICONINFORMATION);
+    }
     if a().cfg.thumb {
         show_thumb(&Img { w: r.w, h: r.h, px: r.px, alpha: false }, &r.caminho, &x.mon);
     }

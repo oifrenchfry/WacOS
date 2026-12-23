@@ -1,5 +1,9 @@
 // Traduções que entraram no main depois do ponto do porte (4d4a898..88055ba), lidas pelo build.rs junto com src/comum
 // textos que ainda apareciam em português (Ajustes, Finder, Time Machine e voz)
+// Gravação da tela com som
+{ L"Som da Gravação", L"Recording Sound" },
+{ L"Som do Computador", L"Computer Sound" },
+{ L"O vídeo foi salvo, mas o Windows não deixou gravar o som pedido. Verifique o dispositivo de som e o acesso ao microfone.", L"The video was saved, but Windows did not allow the requested sound to be recorded. Check the sound device and microphone access." },
 // Finder: rede e pastas inteligentes
 { L"Rede", L"Network" },
 { L"Conectar ao Servidor", L"Connect to Server" },
