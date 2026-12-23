@@ -14,7 +14,7 @@ use comum::windows::Win32::Foundation::*;
 use comum::windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use comum::windows::Win32::Graphics::Direct3D11::*;
 use comum::windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use comum::windows::Win32::Graphics::Gdi::HMONITOR;
+use comum::windows::Win32::Graphics::Gdi::*;
 use comum::windows::Win32::Media::MediaFoundation::*;
 use comum::windows::Win32::System::Com::*;
 use comum::windows::Win32::System::WinRT::Direct3D11::*;
@@ -71,6 +71,34 @@ unsafe fn copiar(src: *const u8, passo: usize, dst: &mut [u8], w: usize, h: usiz
             }
         }
     }
+}
+
+/// o que está na tela agora (GDI), reduzido por k. A captura só entrega quadro quando a tela muda, e há máquinas em
+/// que nem o primeiro vem com a tela parada: a gravação começa com esta foto.
+unsafe fn foto(monitor: HMONITOR, rc: RECT, dst: &mut [u8], w: usize, h: usize, k: usize) -> bool {
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if !GetMonitorInfoW(monitor, &mut mi).as_bool() {
+        return false;
+    }
+    let (cw, ch) = (rc.right - rc.left, rc.bottom - rc.top);
+    let tela = GetDC(None);
+    let mem = CreateCompatibleDC(tela);
+    let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: cw, biHeight: -ch, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+    let mut bits: *mut c_void = std::ptr::null_mut();
+    let mut ok = false;
+    if let Ok(bm) = CreateDIBSection(tela, &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
+        let antes = SelectObject(mem, bm);
+        ok = BitBlt(mem, 0, 0, cw, ch, tela, mi.rcMonitor.left + rc.left, mi.rcMonitor.top + rc.top, SRCCOPY | CAPTUREBLT).is_ok();
+        let _ = GdiFlush();
+        if ok {
+            copiar(bits as *const u8, cw as usize * 4, dst, w, h, k);
+        }
+        SelectObject(mem, antes);
+        let _ = DeleteObject(bm);
+    }
+    let _ = DeleteDC(mem);
+    ReleaseDC(None, tela);
+    ok
 }
 
 /// o MP4 sendo escrito. O COM e o Media Foundation já têm de estar iniciados na thread.
@@ -225,7 +253,8 @@ unsafe fn gravar(p: &Pedido, parar: &AtomicBool, res: &mut Resultado) -> Result<
     dev.CreateTexture2D(&desc, None, Some(&mut stg))?;
     let stg = stg.ok_or_else(|| Error::from(E_FAIL))?;
     let mut quadro = vec![0u8; (w * h * 4) as usize];
-    let mut primeiro: Option<Instant> = None;
+    // o instante zero do vídeo
+    let mut primeiro = foto(HMONITOR(p.monitor as *mut c_void), rc, &mut quadro, w as usize, h as usize, k as usize).then(Instant::now);
     let mut ultimo = -1i64;
     let inicio = Instant::now();
     let passo = Duration::from_nanos(1_000_000_000 / FPS as u64);
@@ -254,7 +283,7 @@ unsafe fn gravar(p: &Pedido, parar: &AtomicBool, res: &mut Resultado) -> Result<
             let _ = f.Close();
         }
         match primeiro {
-            // a captura só manda quadro quando a tela muda: o último se repete
+            // sem quadro novo (a tela não mudou), o último se repete
             Some(t0) => {
                 let t = ((t0.elapsed().as_nanos() / 100) as i64).max(ultimo + 1);
                 cod.quadro(&quadro, t)?;
