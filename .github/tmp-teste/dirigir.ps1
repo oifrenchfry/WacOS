@@ -51,74 +51,37 @@ function Foto($nome, $p = $null, $margem = 0) {
 }
 function Fechar($p) { if (-not $p.HasExited) { $p.CloseMainWindow() | Out-Null; Start-Sleep -Seconds 2; $p.Refresh() }; if (-not $p.HasExited) { Write-Output "::warning::$($p.ProcessName) não fechou"; $p.Kill() } }
 
-# ---- Stickies
+# ---- Stickies: criar, sair, reabrir
 $st = "$dados\adesivos"
 $p = Abrir 'WacOSStickies' @('--dados', $st)
-Teclas '^n' 1500; Teclas 'Groceries{ENTER}Milk, eggs and coffee'; Teclas '^2' 800; Teclas '^n' 1500; Teclas 'Call the dentist on Monday'; Teclas '^4' 800; Teclas '^m' 1500
-Foto '01-stickies'
-Teclas '^q' 2500; $p.Refresh(); Nota "stickies saiu=$($p.HasExited) indice=$((Get-Content "$st\notas.txt") -join ' / ')"
-$p = Abrir 'WacOSStickies' @('--dados', $st); Start-Sleep 1; Foto '02-stickies-reaberto'; Teclas '^q' 2000; if (-not $p.HasExited) { $p.Kill() }
+Teclas '^n' 1500; Teclas 'Groceries{ENTER}Milk, eggs and coffee'; Teclas '^2' 800; Teclas '^q' 2500
+$p = Abrir 'WacOSStickies' @('--dados', $st); Start-Sleep 2
+$b = New-Object Drawing.Bitmap 520, 420; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $g.Dispose(); $b.Save("$fotos\02-stickies-reaberto.jpg", [Drawing.Imaging.ImageFormat]::Jpeg); $b.Dispose()
+Teclas '^q' 2000; if (-not $p.HasExited) { $p.Kill() }
 
 # ---- Dictionary
-$p = Abrir 'WacOSDictionary' 'apple'; Frente $p; Start-Sleep 6; Foto '03-dictionary' $p
-# aba Wikipedia: depois dos botões voltar/avançar
-$c = Cliente $p; Clicar $p 420 26; Start-Sleep 5; Foto '04-dictionary-wikipedia' $p
-Teclas '^f'; Teclas 'banan' 3500; Foto '05-dictionary-sugestoes' $p
-Fechar $p
+$p = Abrir 'WacOSDictionary' 'apple'; Frente $p; Start-Sleep 8; Foto '03-dictionary' $p; Fechar $p
 
-# ---- Font Book
-$p = Abrir 'WacOSFontBook' $null; Frente $p; Foto '06-fontbook' $p
-Clicar $p 280 110; Foto '07-fontbook-ficha' $p
-Fechar $p
+# ---- Font Book: instalar, remover, fechar, reabrir
+$arq = "$env:LOCALAPPDATA\Microsoft\Windows\Fonts\ChicagoFLF.ttf"
 $fonte = (Resolve-Path "$PWD\..\icones\system1\ChicagoFLF.ttf").Path
 $p = Abrir 'WacOSFontBook' "`"$fonte`""; Teclas '{ENTER}' 3000; Frente $p
-$reg = Get-ItemProperty 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts' -ErrorAction SilentlyContinue
-Nota "fonte instalada: arquivo=$(Test-Path "$env:LOCALAPPDATA\Microsoft\Windows\Fonts\ChicagoFLF.ttf") registro=$(($reg.PSObject.Properties | Where-Object Value -like '*ChicagoFLF*' | ForEach-Object Name) -join ',')"
-Foto '08-fontbook-instalada' $p
-Clicar $p 280 110; Foto '09-fontbook-minha' $p
-# lixeira: x0 + 164 na barra
+Clicar $p 280 110
 Clicar $p (190 + 12 + 164 + 16) 26; Teclas '{ENTER}' 3000; Foto '10-fontbook-removida' $p
-Nota "fonte removida: arquivo ainda existe=$(Test-Path "$env:LOCALAPPDATA\Microsoft\Windows\Fonts\ChicagoFLF.ttf")"
+Nota "logo depois de remover: arquivo=$(Test-Path $arq) pendentes=$((Get-Content "$env:APPDATA\Shell\fontes-a-apagar.txt" -ErrorAction SilentlyContinue) -join ',')"
+Fechar $p
+$p = Abrir 'WacOSFontBook' $null; Start-Sleep 2
+Nota "depois de reabrir: arquivo=$(Test-Path $arq) pendentes=$((Get-Content "$env:APPDATA\Shell\fontes-a-apagar.txt" -ErrorAction SilentlyContinue) -join ',')"
 Fechar $p
 
-# ---- Chess
-Remove-Item "$env:APPDATA\Shell\xadrez.txt" -ErrorAction SilentlyContinue
-$p = Abrir 'WacOSChess' $null; Frente $p
-function Casa($p, $col, $lin) {
-  $c = Cliente $p; $area = $c.R - 270; $lado = [Math]::Floor([Math]::Min($area - 32, $c.B - 76) / 8); $x0 = [Math]::Round(($area - 8*$lado) / 2); $y0 = [Math]::Round(52 + ($c.B - 52 - 8*$lado) / 2 - 4)
-  Clicar $p ($x0 + $col*$lado + $lado/2) ($y0 + (7-$lin)*$lado + $lado/2)
-}
-Casa $p 4 1; Casa $p 4 3; Start-Sleep 4; Casa $p 6 0
-Foto '11-chess' $p
-Nota "xadrez: $((Get-Content "$env:APPDATA\Shell\xadrez.txt") -join ' / ')"
-Fechar $p
-
-# ---- Voice Memos (o runner não tem som: uma gravação pronta para a lista, e o aviso do microfone)
+# ---- Voice Memos: o aviso do microfone fecha com Esc?
 $gr = "$dados\gravacoes"; New-Item -ItemType Directory -Force $gr | Out-Null
-$n = 44100 * 12
-$ms = New-Object IO.MemoryStream; $bw = New-Object IO.BinaryWriter $ms
-$bw.Write([char[]]'RIFF'); $bw.Write([uint32](36 + $n*2)); $bw.Write([char[]]'WAVEfmt '); $bw.Write([uint32]16); $bw.Write([uint16]1); $bw.Write([uint16]1); $bw.Write([uint32]44100); $bw.Write([uint32]88200); $bw.Write([uint16]2); $bw.Write([uint16]16); $bw.Write([char[]]'data'); $bw.Write([uint32]($n*2))
-foreach ($i in 0..($n-1)) { $env_ = [Math]::Abs([Math]::Sin($i / 14000.0)) * (0.3 + 0.7 * [Math]::Abs([Math]::Sin($i / 3100.0))); $bw.Write([int16](26000 * $env_ * [Math]::Sin($i * 0.0627))) }
-$bw.Flush(); [IO.File]::WriteAllBytes("$gr\Interview.wav", $ms.ToArray())
-$p = Abrir 'WacOSVoiceMemos' @('--dados', $gr); Frente $p; Foto '12-voicememos' $p
-$c = Cliente $p; Clicar $p ($c.R - 12 - 80 - 16) 26
-Clicar $p ($c.R - 28 - 40) 200
-Foto '13-voicememos-aparar' $p
-# salvar a cópia aparada
-Clicar $p ((280 + $c.R) / 2 + 40) ($c.B - 56)
-Nota "gravacoes: $((Get-ChildItem $gr | ForEach-Object { "$($_.Name)=$($_.Length)" }) -join ' ')"
-Clicar $p 140 ($c.B - 42); Start-Sleep 2; Foto '14-voicememos-microfone' $p
-Teclas '{ESC}' 800
+$p = Abrir 'WacOSVoiceMemos' @('--dados', $gr); Frente $p; $c = Cliente $p
+Clicar $p 140 ($c.B - 42); Start-Sleep 2
+Teclas '{ESC}' 2000; Foto '14-voicememos-depois-do-esc'
 Fechar $p
 
 # ---- Stocks
 Remove-Item "$env:APPDATA\Shell\bolsa.txt" -ErrorAction SilentlyContinue
-$p = Abrir 'WacOSStocks' $null; Frente $p; Start-Sleep 12; Foto '15-stocks' $p
-# período 6M (4º)
-Clicar $p (290 + 28 + 3*58 + 29) 174; Start-Sleep 5; Clicar $p 100 (92 + 3*56 + 20); Start-Sleep 6
-$c = Cliente $p; [U]::SetCursorPos(600, 330) | Out-Null; Start-Sleep 1; Foto '16-stocks-6m' $p
-Clicar $p 120 68; Teclas 'tesla' 5000; Foto '17-stocks-busca' $p
-Teclas '{ENTER}' 6000; Foto '18-stocks-adicionada' $p
-Nota "bolsa: $((Get-Content "$env:APPDATA\Shell\bolsa.txt") -join ' / ')"
-Fechar $p
+$p = Abrir 'WacOSStocks' $null; Frente $p; Start-Sleep 14; Foto '15-stocks' $p; Fechar $p
 Get-ChildItem $fotos | ForEach-Object { Nota "$($_.Name) $($_.Length)" }

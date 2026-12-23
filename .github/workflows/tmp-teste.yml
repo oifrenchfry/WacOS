@@ -20,14 +20,6 @@ jobs:
           cargo build --profile dll -p wacos-janelas
           if ($LASTEXITCODE) { exit 1 }
           Copy-Item target\dll\WacOSWindow.dll target\release
-      - name: Tests
-        run: |
-          cargo test --no-fail-fast -p wacos-adesivos -p wacos-dicionario -p wacos-fontes -p wacos-xadrez -p wacos-gravador -p wacos-bolsa -p wacos-setup 2>&1 | Tee-Object tests.log
-          $code = $LASTEXITCODE
-          $r = (Select-String tests.log -Pattern '^test result' | ForEach-Object { $_.Line }) -join '%0A'
-          Write-Output "::notice::$r"
-          Select-String tests.log -Pattern '^test .*FAILED$|panicked at|^error' -Context 0,2 | Select-Object -First 8 | ForEach-Object { Write-Output "::error::$((@($_.Line) + $_.Context.PostContext) -join '%0A')" }
-          exit $code
       - name: Drive
         if: success() || failure()
         run: pwsh -NoProfile -File ..\.github\tmp-teste\dirigir.ps1
@@ -44,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6]
+        n: [1, 2]
     steps:
       - uses: actions/download-artifact@v4
         with:
