@@ -890,6 +890,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2d43a8c8c74056248124068fde0df374d1ddf9039e747d190f01c36faeaab08"
 
 [[package]]
+name = "roxmltree"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
+
+[[package]]
 name = "rsqlite-vfs"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1408,6 +1414,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wacos-freeform"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wacos-comum",
+]
+
+[[package]]
 name = "wacos-gancho"
 version = "0.1.0"
 dependencies = [
@@ -1452,6 +1467,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wacos-livros"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+ "wacos-comum",
+ "webview2-com",
+ "zip",
+]
+
+[[package]]
 name = "wacos-mapas"
 version = "0.1.0"
 dependencies = [
@@ -1486,6 +1511,15 @@ version = "0.1.0"
 dependencies = [
  "wacos-comum",
  "windows-core",
+]
+
+[[package]]
+name = "wacos-podcasts"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+ "serde_json",
+ "wacos-comum",
 ]
 
 [[package]]
