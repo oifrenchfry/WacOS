@@ -51,37 +51,44 @@ function Foto($nome, $p = $null, $margem = 0) {
 }
 function Fechar($p) { if (-not $p.HasExited) { $p.CloseMainWindow() | Out-Null; Start-Sleep -Seconds 2; $p.Refresh() }; if (-not $p.HasExited) { Write-Output "::warning::$($p.ProcessName) não fechou"; $p.Kill() } }
 
-# ---- Stickies: criar, sair, reabrir
-$st = "$dados\adesivos"
-$p = Abrir 'WacOSStickies' @('--dados', $st)
-Teclas '^n' 1500; Teclas 'Groceries{ENTER}Milk, eggs and coffee'; Teclas '^2' 800; Teclas '^q' 2500
-$p = Abrir 'WacOSStickies' @('--dados', $st); Start-Sleep 2
-$b = New-Object Drawing.Bitmap 520, 420; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $g.Dispose(); $b.Save("$fotos\02-stickies-reaberto.jpg", [Drawing.Imaging.ImageFormat]::Jpeg); $b.Dispose()
-Teclas '^q' 2000; if (-not $p.HasExited) { $p.Kill() }
-
-# ---- Dictionary
-$p = Abrir 'WacOSDictionary' 'apple'; Frente $p; Start-Sleep 8; Foto '03-dictionary' $p; Fechar $p
-
-# ---- Font Book: instalar, remover, fechar, reabrir
+# ---- quem segura o arquivo de uma fonte removida?
+Add-Type @'
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class F {
+  [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] public static extern bool RemoveFontResourceW(string p);
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct SHFILEOPSTRUCT { public IntPtr hwnd; public uint wFunc; public string pFrom; public string pTo; public ushort fFlags; public bool fAny; public IntPtr map; public string titulo; }
+  [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern int SHFileOperationW(ref SHFILEOPSTRUCT op);
+  public static string Lixeira(string p) { var o = new SHFILEOPSTRUCT(); o.wFunc = 3; o.pFrom = p + "\0"; o.fFlags = 0x40 | 0x10 | 0x400 | 0x4; int r = SHFileOperationW(ref o); return "ret=0x" + r.ToString("X") + " abortou=" + o.fAny; }
+  [StructLayout(LayoutKind.Sequential)] struct UNIQUE { public int pid; public System.Runtime.InteropServices.ComTypes.FILETIME t; }
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct INFO { public UNIQUE p; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=256)] public string app; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=64)] public string svc; public int tipo; public uint status; public uint sessao; public bool reinicia; }
+  [DllImport("rstrtmgr.dll", CharSet=CharSet.Unicode)] static extern int RmStartSession(out uint h, int f, StringBuilder k);
+  [DllImport("rstrtmgr.dll", CharSet=CharSet.Unicode)] static extern int RmRegisterResources(uint h, uint n, string[] files, uint na, IntPtr a, uint ns, string[] s);
+  [DllImport("rstrtmgr.dll")] static extern int RmGetList(uint h, out uint need, ref uint n, [In, Out] INFO[] i, ref uint reasons);
+  [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint h);
+  public static string Quem(string p) {
+    uint h; var k = new StringBuilder(64); if (RmStartSession(out h, 0, k) != 0) return "sem sessao";
+    RmRegisterResources(h, 1, new[]{p}, 0, IntPtr.Zero, 0, null);
+    uint need = 0, n = 20, why = 0; var v = new INFO[20]; int r = RmGetList(h, out need, ref n, v, ref why); RmEndSession(h);
+    var s = new List<string>(); for (int i = 0; i < n && r == 0; i++) s.Add(v[i].p.pid + ":" + v[i].app + "/" + v[i].svc);
+    return "r=" + r + " " + string.Join(", ", s);
+  }
+}
+'@
 $arq = "$env:LOCALAPPDATA\Microsoft\Windows\Fonts\ChicagoFLF.ttf"
 $fonte = (Resolve-Path "$PWD\..\icones\system1\ChicagoFLF.ttf").Path
+function Abre($t) { try { $s = [IO.File]::Open($arq, 'Open', 'ReadWrite', 'None'); $s.Close(); "$t abrir-exclusivo=ok" } catch { "$t abrir-exclusivo: $($_.Exception.InnerException.Message)" } }
 $p = Abrir 'WacOSFontBook' "`"$fonte`""; Teclas '{ENTER}' 3000; Frente $p
 Clicar $p 280 110
-Clicar $p (190 + 12 + 164 + 16) 26; Teclas '{ENTER}' 3000; Foto '10-fontbook-removida' $p
-Nota "logo depois de remover: arquivo=$(Test-Path $arq) pendentes=$((Get-Content "$env:APPDATA\Shell\fontes-a-apagar.txt" -ErrorAction SilentlyContinue) -join ',')"
-Fechar $p
-$p = Abrir 'WacOSFontBook' $null; Start-Sleep 2
-Nota "depois de reabrir: arquivo=$(Test-Path $arq) pendentes=$((Get-Content "$env:APPDATA\Shell\fontes-a-apagar.txt" -ErrorAction SilentlyContinue) -join ',')"
-Fechar $p
-
-# ---- Voice Memos: o aviso do microfone fecha com Esc?
-$gr = "$dados\gravacoes"; New-Item -ItemType Directory -Force $gr | Out-Null
-$p = Abrir 'WacOSVoiceMemos' @('--dados', $gr); Frente $p; $c = Cliente $p
-Clicar $p 140 ($c.B - 42); Start-Sleep 2
-Teclas '{ESC}' 2000; Foto '14-voicememos-depois-do-esc'
-Fechar $p
-
-# ---- Stocks
-Remove-Item "$env:APPDATA\Shell\bolsa.txt" -ErrorAction SilentlyContinue
-$p = Abrir 'WacOSStocks' $null; Frente $p; Start-Sleep 14; Foto '15-stocks' $p; Fechar $p
-Get-ChildItem $fotos | ForEach-Object { Nota "$($_.Name) $($_.Length)" }
+Clicar $p (190 + 12 + 164 + 16) 26; Teclas '{ENTER}' 3000
+Nota "com o app: existe=$(Test-Path $arq) quem=$([F]::Quem($arq))"
+Nota (Abre 'com o app')
+Fechar $p; Start-Sleep 3
+Nota "app fechado: existe=$(Test-Path $arq) quem=$([F]::Quem($arq))"
+Nota (Abre 'app fechado')
+Nota "RemoveFontResource a mais: $((1..4 | ForEach-Object { [F]::RemoveFontResourceW($arq) }) -join ',')"
+Nota (Abre 'depois do RemoveFontResource')
+Nota "lixeira: $([F]::Lixeira($arq)) existe=$(Test-Path $arq)"
+if (Test-Path $arq) {
+  try { Move-Item $arq "$arq.velho" -ErrorAction Stop; Nota "renomear: ok"; try { Remove-Item "$arq.velho" -Force -ErrorAction Stop; Nota "apagar renomeado: ok" } catch { Nota "apagar renomeado: $($_.Exception.Message)" } } catch { Nota "renomear: $($_.Exception.Message)" }
+  Get-Service FontCache | ForEach-Object { Nota "FontCache=$($_.Status)" }
+}
