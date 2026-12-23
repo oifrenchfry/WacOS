@@ -4130,7 +4130,7 @@ fn click(p: Ponto) {
                 1 => {
                     let _ = ShowWindow(hw, SW_MINIMIZE);
                 }
-                _ => ampliacao::alternar(hw),
+                _ => ampliacao::botao_verde(hw),
             }
         },
         H::Back => go(-1),

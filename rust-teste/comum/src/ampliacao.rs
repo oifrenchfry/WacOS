@@ -72,6 +72,8 @@ const T_ABRIR_SEG: usize = 0x4D4E;
 pub const CANTOS_AO_MAXIMIZAR: &str = "cantos_ao_maximizar";
 const PROP_CANTOS: &str = "WacOSZoomComCantos";
 const PROP_ZOOM: &str = "WacOSZoomWindow";
+/// posta pelo Shell (espaco_cheio.rs) na janela em tela cheia
+const PROP_TELA_CHEIA: &str = "WacOSTelaCheia";
 
 thread_local! {
     static CANTOS: RefCell<HashMap<usize, ZoomComCantos>> = RefCell::new(HashMap::new());
@@ -340,9 +342,34 @@ struct Msg {
     cap: u32,
 }
 
+/// o clique no botão verde, como no Mac: pergunta ao Shell se a janela vai para a tela cheia. false = ampliar como
+/// antes (⌥ apertado, ajuste desligado, janela que não aceita, sem o Shell)
+pub fn verde_tela_cheia(h: HWND) -> bool {
+    unsafe {
+        // já em tela cheia o verde sempre sai, com ⌥ ou não
+        if !prop(h, PROP_TELA_CHEIA) && GetAsyncKeyState(VK_MENU.0 as i32) < 0 {
+            return false;
+        }
+        let Some(sh) = shell() else { return false };
+        let mut r = 0usize;
+        SendMessageTimeoutW(sh, reg_msg("ShellTelaCheia"), WPARAM(h.0 as usize), LPARAM(0), SMTO_ABORTIFHUNG, 400, Some(&mut r)).0 != 0 && r == 1
+    }
+}
+
+/// o botão verde dos apps nossos: tela cheia, ou o ampliar de sempre
+pub fn botao_verde(h: HWND) {
+    verde(h, false);
+    if !verde_tela_cheia(h) {
+        alternar(h);
+    }
+}
+
 /// maximizar/restaurar com a animação do Shell
 pub fn alternar(h: HWND) {
     verde(h, false);
+    if prop(h, PROP_TELA_CHEIA) {
+        return; // duplo clique na barra em tela cheia: nada a ampliar
+    }
     if prop(h, PROP_ZOOM) && alternar_cantos(h, false) {
         return;
     }
