@@ -218,13 +218,13 @@ fn current_user_sid() -> Option<String> {
             return None;
         }
         let _tok_guard = SendHandle(tok);
-        let mut buf = [0u8; 256];
+        let mut buf = [0u64; 32]; // alinhado para o TOKEN_USER
         let mut got = 0u32;
         if GetTokenInformation(
             tok,
             TokenUser,
             Some(buf.as_mut_ptr() as *mut c_void),
-            buf.len() as u32,
+            std::mem::size_of_val(&buf) as u32,
             &mut got,
         )
         .is_err()
@@ -687,8 +687,19 @@ pub fn publish(
     }
 }
 
+/// a capa animada só é usada pela tela de login do Mac (AuthUX): sem ela instalada, nada é procurado nem baixado
 pub fn anim_enabled() -> bool {
-    ANIM_ENABLED.load(Ordering::Relaxed)
+    ANIM_ENABLED.load(Ordering::Relaxed) && authux_installed()
+}
+
+fn authux_installed() -> bool {
+    use comum::windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ};
+    let mut b = [0u16; 520];
+    let mut n = std::mem::size_of_val(&b) as u32;
+    let ok = unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, w!("SOFTWARE\\Microsoft\\WindowsRuntime\\ActivatableClassId\\Windows.Internal.UI.Logon.Controller.LogonUX"), w!("DllPath"), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, None, Some(b.as_mut_ptr() as *mut _), Some(&mut n)).is_ok()
+    };
+    ok && comum::from_w(&b).to_lowercase().contains("authux")
 }
 
 pub fn anim_is_idle() -> bool {
