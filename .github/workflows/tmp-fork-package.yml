@@ -17,7 +17,7 @@ jobs:
           path: kit
       - uses: actions/checkout@v4
         with:
-          ref: 42247e8bdc01e874e18dd8f22311aaec2a13b7c7
+          ref: a346f4ea72fb19e0984193dbaecd03d2454e1cd1
           path: src
 
       - name: Rust targets
