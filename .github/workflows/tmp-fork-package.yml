@@ -47,11 +47,11 @@ jobs:
           Write-Output "::notice::fork-$sha, $count programs, $([math]::Round((Get-ChildItem $pkg -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB"
           exit 0
 
-      # the build installed on the PC now (main 2291817), to check installing this one over it
+      # the build installed on the PC now (main ece2861), to check installing this one over it
       - uses: actions/download-artifact@v4
         with:
-          name: WacOS-test-build
-          run-id: 51391855431
+          name: WacOS-ece2861
+          run-id: 51445962291
           github-token: ${{ github.token }}
           path: previous
 
