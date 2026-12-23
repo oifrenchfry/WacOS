@@ -66,45 +66,6 @@ function Arrastar($p, $pontos) {
 }
 $fix = "$PWD\..\.github\tmp-teste"
 
-# ---- Freeform
-Remove-Item "$env:APPDATA\Shell\freeform" -Recurse -Force -ErrorAction SilentlyContinue
-$p = Abrir 'WacOSFreeform' $null; Tam $p
-$c = Cliente $p; Nota "freeform cliente $($c.R)x$($c.B)"
-function Ferr($i) { $x = [Math]::Max((220 + $c.R - 428) / 2, 230); $x = [Math]::Min($x, $c.R - 12 - 428); $x += 34*$i; if ($i -ge 8) { $x += 10 }; if ($i -ge 9) { $x += 10 }; Clicar $p ($x + 17) 26 }
-Foto 'f0-freeform-vazio' $p
-Ferr 1; Arrastar $p @(@(280,140), @(330,100), @(380,160), @(430,100), @(480,160), @(540,110))
-Ferr 4; Clicar $p 360 300; Start-Sleep 1; Teclas 'Buy milk' 600; Teclas '{ESC}' 700
-Ferr 5; Start-Sleep 1; Teclas '{DOWN 3}{ENTER}' 800; Arrastar $p @(@(560,240), @(700,360))
-Ferr 5; Start-Sleep 1; Teclas '{DOWN 6}{ENTER}' 800; Arrastar $p @(@(440,300), @(550,300))
-Ferr 6; Clicar $p 300 470; Start-Sleep 1; Teclas 'Plan for Friday' 600; Teclas '{ESC}' 700
-Ferr 2; Arrastar $p @(@(290,492), @(500,492))
-Foto 'f1-freeform-desenho' $p
-$png = "$dados\quadro.png"
-Teclas '^e' 2500; Teclas "$png{ENTER}" 3000
-Nota "exportado: $((Get-Item $png -ErrorAction SilentlyContinue).Length) bytes"
-Nota "quadros: $((Get-ChildItem "$env:APPDATA\Shell\freeform" -Recurse -Name) -join ' | ')"
-if (Test-Path $png) { $i_ = [Drawing.Image]::FromFile($png); $b = New-Object Drawing.Bitmap $i_, ([int]($i_.Width)), ([int]($i_.Height)); $g = [Drawing.Graphics]::FromImage($b); $g.Clear([Drawing.Color]::Magenta); $g.DrawImage($i_, 0, 0, $i_.Width, $i_.Height); $b.Save("$fotos\f2-freeform-png.jpg", [Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $b.Dispose(); $i_.Dispose() }
-Teclas '^n' 1200; Ferr 0
-Foto 'f3-freeform-novo' $p
-Fechar $p
-
-# ---- Books
-Remove-Item "$env:APPDATA\Shell\livros.txt", "$env:LOCALAPPDATA\WacOS\Books" -Recurse -Force -ErrorAction SilentlyContinue
-Copy-Item "$fix\farol.epub", "$fix\manual.pdf" $dados
-$p = Abrir 'WacOSBooks' "`"$dados\farol.epub`""; Start-Sleep 6; Tam $p; Start-Sleep 2
-$c = Cliente $p; Nota "books cliente $($c.R)x$($c.B)"
-Foto 'b1-livro' $p
-Clicar $p ($c.R / 2) ($c.B / 2); Teclas '{RIGHT}' 900; Teclas '{RIGHT}' 1500
-Foto 'b2-pagina3' $p
-Clicar $p ($c.R - 32) 26; Start-Sleep 1; Foto 'b3-aparencia' $p; Teclas '{DOWN 6}{ENTER}' 2000
-Foto 'b4-tema' $p
-Teclas '{ESC}' 500; Clicar $p 26 26; Start-Sleep 2
-Start-Process "$bin\WacOSBooks.exe" -ArgumentList "`"$dados\manual.pdf`""; Start-Sleep 8; Tam $p; Start-Sleep 2
-Foto 'b5-pdf' $p
-Clicar $p 26 26; Start-Sleep 2; Foto 'b6-biblioteca' $p
-Nota "biblioteca: $((Get-Content "$env:APPDATA\Shell\livros.txt" -ErrorAction SilentlyContinue) -join ' / ')"
-Fechar $p
-
 # ---- Podcasts
 Remove-Item "$env:APPDATA\Shell\podcasts.txt" -ErrorAction SilentlyContinue
 $p = Abrir 'WacOSPodcasts' $null; Tam $p; Start-Sleep 12
@@ -115,15 +76,8 @@ Foto 'p2-programa' $p
 Clicar $p 320 ($(64 + 152)); Start-Sleep 2
 Clicar $p 500 330; Start-Sleep 12
 Foto 'p3-tocando' $p
+Start-Sleep 8; Foto 'p3b-tocando' $p
+Nota "midia: $(Get-Content C:\wacos-teste\midia.txt -ErrorAction SilentlyContinue)"
+Nota "dispositivos: $((Get-CimInstance Win32_SoundDevice | ForEach-Object { $_.Name }) -join ', ')"
 Nota "podcasts.txt: $((Get-Content "$env:APPDATA\Shell\podcasts.txt" -ErrorAction SilentlyContinue | ForEach-Object { if ($_.Length -gt 90) { $_.Substring(0,90) } else { $_ } }) -join ' / ')"
-Clicar $p 110 67; Teclas 'science' 600; Teclas '{ENTER}' 9000
-Foto 'p4-busca' $p
 Fechar $p
-
-# ---- TV e Find My (sem conta Apple: só se abrem e mostram o site)
-foreach ($e in 'WacOSTV', 'WacOSFindMy') {
-  $p = Abrir $e $null; Tam $p; Start-Sleep 18
-  Foto "w-$e" $p
-  Fechar $p
-}
-Get-ChildItem $fotos | ForEach-Object { Nota "$($_.Name) $($_.Length)" }

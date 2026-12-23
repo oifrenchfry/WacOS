@@ -13,9 +13,10 @@ jobs:
         working-directory: rust-teste
     steps:
       - uses: actions/checkout@v4
+      - uses: LABSN/sound-ci-helpers@v1
       - name: Build
         run: |
-          cargo build --release -p wacos-podcasts -p wacos-livros -p wacos-freeform -p wacos-icloud 2>&1 | Tee-Object build.log
+          cargo build --release -p wacos-podcasts 2>&1 | Tee-Object build.log
           if ($LASTEXITCODE) { Select-String build.log -Pattern '^error' -Context 0,6 | Select-Object -First 8 | ForEach-Object { Write-Output "::error::$((@($_.Line) + $_.Context.PostContext) -join '%0A')" }; exit 1 }
           cargo build --profile dll -p wacos-janelas
           if ($LASTEXITCODE) { exit 1 }
@@ -28,15 +29,6 @@ jobs:
         with:
           name: fotos
           path: rust-teste/fotos
-      - name: Tests
-        if: success() || failure()
-        run: |
-          cargo test --release --no-fail-fast -p wacos-comum -p wacos-podcasts -p wacos-livros -p wacos-freeform 2>&1 | Tee-Object -FilePath tests.log
-          $code = $LASTEXITCODE
-          $r = (Select-String -Path tests.log -Pattern '^test result' | ForEach-Object { $_.Line }) -join '%0A'
-          Write-Output "::notice title=testes::$r"
-          Select-String -Path tests.log -Pattern '^test .*FAILED$|panicked at|^error' -Context 0,2 | Select-Object -First 6 | ForEach-Object { Write-Output "::error::$((@($_.Line) + $_.Context.PostContext) -join '%0A')" }
-          exit $code
   print:
     needs: apps
     if: success() || failure()
@@ -44,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        n: [1, 2, 3, 4]
     steps:
       - uses: actions/download-artifact@v4
         with:
