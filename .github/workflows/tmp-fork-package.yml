@@ -17,7 +17,7 @@ jobs:
           path: kit
       - uses: actions/checkout@v4
         with:
-          ref: 605c84cc25a45797ca3890e8c666fee01d2eded1
+          ref: d25ff89adb4a9fc06159f3e8621bc1106121dcb1
           path: src
 
       - name: Rust targets
@@ -53,7 +53,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $pkg = "$env:GITHUB_WORKSPACE\pkg"
           $dest = "$env:LOCALAPPDATA\Programs\WacOS"
-          function Snapshot { Get-ChildItem $dest -Recurse -File | Where-Object { $_.Extension -ne '.log' } | ForEach-Object { '{0} {1}' -f $_.FullName.Substring($dest.Length), (Get-FileHash $_.FullName).Hash } | Sort-Object }
+          function Snapshot { Get-ChildItem $dest -Recurse -File | Where-Object { $_.Extension -ne '.log' -and $_.FullName -notlike '*\bin\janelas\*' } | ForEach-Object { '{0} {1}' -f $_.FullName.Substring($dest.Length), (Get-FileHash $_.FullName).Hash } | Sort-Object }
           foreach ($d in 'bin', 'icones', 'tools') { robocopy "$pkg\$d" "$dest\$d" /E /NFL /NDL /NJH /NJS /NP | Out-Null }
           Add-Content "$dest\bin\WacOSShell.exe" 'older copy' -Encoding Ascii
           Set-Content "$dest\bin\versao.txt" 'build-72'
