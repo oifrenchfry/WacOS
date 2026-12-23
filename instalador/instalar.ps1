@@ -53,6 +53,7 @@ if ($Atualizar -and -not (Test-Path (Join-Path $dest 'bin\WacOSShell.exe')) -and
 $apps = 'WacOSFinder','WacOSSettings','WacOSActivityMonitor','WacOSTerminal','WacOSCalculator','WacOSNotes','WacOSScreenshot','WacOSWindow32Host',
         'WacOSPreview','WacOSReminders','WacOSCalendar','WacOSTextEdit','WacOSClock','WacOSWeather','WacOSContacts','WacOSPhotos',
         'WacOSTimeMachine','WacOSMusic','WacOSQuickTime','WacOSForceQuit','WacOSMaps','WacOSAppStore','WacOSArchiveUtility','WacOSSafari',
+        'WacOSStickies','WacOSDictionary','WacOSFontBook','WacOSChess','WacOSVoiceMemos','WacOSStocks',
         'WacOSMail','WacOSPasswords','WacOSPages','WacOSNumbers','WacOSKeynote',
         'SequoiaFinder','SequoiaSettings','SequoiaActivityMonitor','SequoiaTerminal','SequoiaCalculator','SequoiaNotes','SequoiaScreenshot','SequoiaWindow32Host'
 # Never discard unsaved work. A background update must not close documents
@@ -238,6 +239,7 @@ $catalogo = @(
     'WacOSPhotos|Photos', 'WacOSTimeMachine|Time Machine', 'WacOSMusic|Music', 'WacOSQuickTime|QuickTime Player',
     'WacOSForceQuit|Force Quit Applications', 'WacOSArchiveUtility|Archive Utility',
     'WacOSMaps|Maps', 'WacOSAppStore|App Store', 'WacOSSafari|Safari',
+    'WacOSStickies|Stickies', 'WacOSDictionary|Dictionary', 'WacOSFontBook|Font Book', 'WacOSChess|Chess', 'WacOSVoiceMemos|Voice Memos', 'WacOSStocks|Stocks',
     'WacOSMail|Mail', 'WacOSPasswords|Passwords', 'WacOSPages|Pages', 'WacOSNumbers|Numbers', 'WacOSKeynote|Keynote'
 ) | ForEach-Object { $p = $_ -split '\|'; [pscustomobject]@{ Exe = $p[0]; Nome = $p[1] } } | Where-Object { Test-Path (Join-Path $dest "bin\$($_.Exe).exe") }
 if (-not $Atualizar -and -not $Silencioso) {

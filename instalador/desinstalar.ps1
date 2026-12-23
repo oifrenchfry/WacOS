@@ -49,6 +49,7 @@ if ($ajudante) {
 Get-Process WacOSFinder, WacOSSettings, WacOSActivityMonitor, WacOSTerminal, WacOSCalculator, WacOSNotes, WacOSScreenshot, WacOSWindow32Host,
             WacOSPreview, WacOSReminders, WacOSCalendar, WacOSTextEdit, WacOSClock, WacOSWeather, WacOSContacts, WacOSPhotos,
             WacOSTimeMachine, WacOSMusic, WacOSQuickTime, WacOSForceQuit,
+            WacOSStickies, WacOSDictionary, WacOSFontBook, WacOSChess, WacOSVoiceMemos, WacOSStocks,
             WacOSMail, WacOSPasswords, WacOSPages, WacOSNumbers, WacOSKeynote -ErrorAction SilentlyContinue | Stop-Process -Force
 if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
 

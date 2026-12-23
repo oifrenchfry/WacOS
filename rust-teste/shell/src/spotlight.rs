@@ -975,6 +975,12 @@ const OWN: &[(&str, &str, &str)] = &[
     (nomes::EXE_QUICKTIME, "QuickTime Player", "quicktime video filme player assistir mp4 mov"),
     (nomes::EXE_MUSIC, "Música", "music musicas player mp3 album artista tocar"),
     (nomes::EXE_TIMEMACHINE, "Time Machine", "backup historico de arquivos copia de seguranca restaurar"),
+    (nomes::EXE_STICKIES, "Notas Adesivas", "stickies notas adesivas post it lembrete amarelo"),
+    (nomes::EXE_DICTIONARY, "Dicionário", "dictionary dicionario definicao significado palavra wikipedia"),
+    (nomes::EXE_FONTBOOK, "Catálogo de Fontes", "font book fontes letras tipografia instalar fonte"),
+    (nomes::EXE_CHESS, "Xadrez", "chess xadrez jogo tabuleiro"),
+    (nomes::EXE_VOICEMEMOS, "Gravador", "voice memos gravador gravar audio voz microfone"),
+    (nomes::EXE_STOCKS, "Bolsa", "stocks bolsa acoes cotacoes mercado investimentos"),
 ];
 static APPS_AT: AtomicU64 = AtomicU64::new(0);
 fn load_apps() {

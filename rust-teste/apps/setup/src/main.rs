@@ -516,7 +516,7 @@ struct AppInfo {
     name: &'static str,
     on: bool,
 }
-const APP_LIST: [(&str, &str); 29] = [
+const APP_LIST: [(&str, &str); 35] = [
     ("WacOSFinder", "Finder"),
     ("WacOSSettings", "System Settings"),
     ("WacOSActivityMonitor", "Activity Monitor"),
@@ -541,6 +541,12 @@ const APP_LIST: [(&str, &str); 29] = [
     ("WacOSMusic", "Music"),
     ("WacOSQuickTime", "QuickTime Player"),
     ("WacOSForceQuit", "Force Quit Applications"),
+    ("WacOSStickies", "Stickies"),
+    ("WacOSDictionary", "Dictionary"),
+    ("WacOSFontBook", "Font Book"),
+    ("WacOSChess", "Chess"),
+    ("WacOSVoiceMemos", "Voice Memos"),
+    ("WacOSStocks", "Stocks"),
     ("WacOSMail", "Mail"),
     ("WacOSPasswords", "Passwords"),
     ("WacOSPages", "Pages"),
@@ -594,9 +600,10 @@ fn is_excluded_bin_path(path: &str, excluded: &[String]) -> bool {
     let name = leaf(path).to_lowercase();
     excluded.iter().any(|e| e == &name)
 }
-const OUR_PROCS: [&str; 30] = [
+const OUR_PROCS: [&str; 36] = [
     "WacOSFinder.exe", "WacOSSettings.exe", "WacOSActivityMonitor.exe", "WacOSTerminal.exe", "WacOSCalculator.exe", "WacOSNotes.exe", "WacOSScreenshot.exe", "WacOSWindow32Host.exe", "WacOSPreview.exe", "WacOSArchiveUtility.exe", "WacOSReminders.exe", "WacOSCalendar.exe", "WacOSTextEdit.exe", "WacOSClock.exe",
     "WacOSWeather.exe", "WacOSMaps.exe", "WacOSAppStore.exe", "WacOSSafari.exe", "WacOSContacts.exe", "WacOSPhotos.exe", "WacOSPhotoBooth.exe", "WacOSTimeMachine.exe", "WacOSMusic.exe", "WacOSQuickTime.exe", "WacOSForceQuit.exe",
+    "WacOSStickies.exe", "WacOSDictionary.exe", "WacOSFontBook.exe", "WacOSChess.exe", "WacOSVoiceMemos.exe", "WacOSStocks.exe",
     "WacOSMail.exe", "WacOSPasswords.exe", "WacOSPages.exe", "WacOSNumbers.exe", "WacOSKeynote.exe",
 ];
 #[derive(Clone, Copy, PartialEq)]
@@ -1505,7 +1512,7 @@ fn do_uninstall() {
     }
     if a().ch.del_settings && !exists(&cpp) {
         // só os ajustes e os caches: as notas, os lembretes, os eventos, os contatos e os alarmes ficam
-        let ficam = ["notas", "lembretes.txt", "calendario.txt", "contatos.txt", "relogio.txt", "fotos-favoritos.txt", "assinatura.txt", "feriados.txt"];
+        let ficam = ["notas", "lembretes.txt", "calendario.txt", "contatos.txt", "relogio.txt", "fotos-favoritos.txt", "assinatura.txt", "feriados.txt", "adesivos", "gravacoes", "bolsa.txt", "fontes-favoritas.txt"];
         let cfg = format!("{}\\Shell", env("APPDATA"));
         if cfg.len() > 6 {
             if let Ok(rd) = std::fs::read_dir(&cfg) {
