@@ -52,22 +52,11 @@ function Open($exe, $cls, $argv, $w = 1000, $h = 720) {
 }
 function CloseApp { if ($script:proc -and -not $script:proc.HasExited) { Stop-Process -Id $script:proc.Id -Force }; Sleep2 1 }
 
-# ---------------- which password-protected PDFs does Windows open?
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$null = [Windows.Data.Pdf.PdfDocument,Windows.Data.Pdf,ContentType=WindowsRuntime]
 $null = [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
 $null = [Windows.Storage.FileProperties.VideoProperties,Windows.Storage,ContentType=WindowsRuntime]
 $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 function Await($op, $type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); [void]$t.Wait(30000); $t.Result }
-function Code($e) { while ($e.InnerException) { $e = $e.InnerException }; '0x{0:X8}' -f $e.HResult }
-$pdfr = foreach ($nm in 'secret', 'secretr5', 'secret128', 'secretrc4') {
-  $f = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync("$work\$nm.pdf")) ([Windows.Storage.StorageFile])
-  $sem = try { $d = Await ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($f)) ([Windows.Data.Pdf.PdfDocument]); "pages=$($d.PageCount)" } catch { Code $_.Exception }
-  $com = try { $d = Await ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($f, 'wacos')) ([Windows.Data.Pdf.PdfDocument]); "pages=$($d.PageCount)" } catch { Code $_.Exception }
-  "$nm without=$sem with=$com"
-}
-Write-Output "::notice title=pdf::$($pdfr -join '%0A')"
-
 # ---------------- QuickTime trim
 function BarRect {
   $h = [IntPtr]::Zero
@@ -91,68 +80,25 @@ $r = BarRect
 if ($r) {
   Drag ($r.R - 21) ($r.T + 29) ($r.L + 280)
   Shot '09-qt-dragged'
-  Click ($r.R - 62) ($r.T + 68); Sleep2 6
+  Click ($r.R - 62) ($r.T + 68); Sleep2 3
+  Keys '{ENTER}'; Sleep2 8
   Shot '10-qt-after'
 } else { Write-Output '::error::no trim bar window' }
-$out = Get-ChildItem $work -Filter '*clip (*).mp4' | Select-Object -First 1
+$out = Get-ChildItem $work, "$env:USERPROFILE\Documents", "$env:USERPROFILE\Videos" -Filter 'clip (*).mp4' -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($out) {
   $f = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($out.FullName)) ([Windows.Storage.StorageFile])
   $vp = Await ($f.Properties.GetVideoPropertiesAsync()) ([Windows.Storage.FileProperties.VideoProperties])
-  Write-Output "::notice title=trim::$($out.Name) $($out.Length) bytes, $($vp.Duration.TotalSeconds) s (source 8 s)"
+  Write-Output "::notice title=trim::$($out.FullName) $($out.Length) bytes, $($vp.Duration.TotalSeconds) s (source 8 s)"
 } else { Write-Output "::error::no trimmed file in $work" }
 CloseApp
-Open 'WacOSQuickTime.exe' 'QuickTimeJanela' $null 900 600
-Keys '^%+n'; Sleep2 3
-Shot '11-qt-audio-no-mic'
-CloseApp
-
-# ---------------- Preview
-Open 'WacOSPreview.exe' 'PreVisualizacaoJanela' @("`"$work\test.pdf`"") 1000 720
-Sleep2 3
-Click 320 535
-Keys 'Jane Appleseed{ENTER}'; Sleep2 2
-Click 320 620; Sleep2 2
-Shot '12-pv-form'
-Click 700 350 -right
-Shot '13-pv-page-menu'
-Keys '{ESC}'
-Keys '^s'; Sleep2 3
-CloseApp
-Open 'WacOSPreview.exe' 'PreVisualizacaoJanela' @("`"$work\test.pdf`"") 1000 720
-Sleep2 3
-Shot '14-pv-saved-reopened'
-CloseApp
-Open 'WacOSPreview.exe' 'PreVisualizacaoJanela' @("`"$work\secret128.pdf`"") 1000 720
+# ---------------- Preview: a PDF 2.0 (AES-256) password
+# the Await helpers are needed above for the trim
+Open 'WacOSPreview.exe' 'PreVisualizacaoJanela' @("`"$work\secret.pdf`"") 1000 720
 Sleep2 3
 Shot '15-pv-password'
+Keys 'nope{ENTER}'; Sleep2 3
+Shot '16-pv-wrong'
 Keys 'wacos{ENTER}'; Sleep2 4
-Shot '16-pv-unlocked'
+Shot '17-pv-unlocked'
 CloseApp
-
-# ---------------- Notes (window left where it opens)
-Open 'WacOSNotes.exe' 'NotasJanela' $null $null
-Sleep2 3
-Keys '^n'; Sleep2 1
-Keys 'Secret diary{ENTER}only I should read this'; Sleep2 3
-Click 320 130 -right
-Click 365 290
-Shot '17-notes-new-password'
-Keys 'abc123{ENTER}'; Sleep2 1.5
-Shot '18-notes-again'
-Keys 'abc123{ENTER}'; Sleep2 2
-Shot '19-notes-locked-open'
-Click 320 130 -right
-Shot '20-notes-menu-locked'
-Keys '{ESC}'
-CloseApp
-Open 'WacOSNotes.exe' 'NotasJanela' $null $null
-Sleep2 3
-Click 320 130
-Shot '21-notes-after-restart'
-Keys '{ENTER}'; Sleep2 1.5
-Keys 'abc123{ENTER}'; Sleep2 2
-Shot '22-notes-unlocked'
-CloseApp
-$nf = Get-ChildItem "$env:APPDATA","$env:USERPROFILE\Documents" -Recurse -File -ErrorAction SilentlyContinue | ? { $_.Name -match '\.(txt|md|nota)$' } | Select-String -Pattern 'only I should read' -List -ErrorAction SilentlyContinue
-Write-Output "::notice title=plaintext-left::files with the note body in clear: $(($nf | % Path) -join ', ')"
 Write-Output "::notice title=files::$(((Get-ChildItem $work -Recurse | % Name) -join ', '))"
