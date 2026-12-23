@@ -76,11 +76,11 @@ jobs:
           & powershell -NoProfile -ExecutionPolicy Bypass -File "$dest\tools\atualizar-github.ps1" -Verificar -Saida "$env:TEMP\check.txt" -Bin "$dest\bin"
           Write-Output "::notice::update check: $((Get-Content "$env:TEMP\check.txt") -join ' | ')"
 
-          & powershell -NoProfile -ExecutionPolicy Bypass -File "$pkg\fork-goback.ps1"
-          if ($LASTEXITCODE -ne 0) { throw 'go back failed' }
+          $out = & powershell -NoProfile -ExecutionPolicy Bypass -File "$pkg\fork-goback.ps1" *>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::go back said: $($out.Trim() -replace "`r?`n", '%0A')"; exit 1 }
           $back = Snapshot
           $diff = Compare-Object $old $back
-          if ($diff) { $diff | Select-Object -First 8 | Out-String | Write-Host; throw "go back left $($diff.Count) differences" }
+          if ($diff) { Write-Output "::error::go back left $(@($diff).Count) differences:%0A$(($diff | Select-Object -First 12 | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join '%0A')"; exit 1 }
           Write-Output "::notice::go back restored all $($old.Count) files exactly"
           Get-Process WacOS* -ErrorAction SilentlyContinue | Stop-Process -Force
           exit 0
