@@ -1555,3 +1555,5 @@
 { L"Como no macOS", L"Like macOS" },
 { L"Em tudo", L"Everywhere" },
 { L"Este papel de parede abre um programa. Programas podem fazer qualquer coisa no seu PC. Abrir mesmo assim?", L"This wallpaper opens a program. Programs can do anything on your PC. Open it anyway?" },
+{ L"O botão verde abre em tela cheia", L"The green button enters full screen" },
+{ L"Como no Mac. Com Alt apertado o clique amplia como antes. Ctrl+Win+F também entra e sai da tela cheia.", L"Like on a Mac. Alt+click zooms as before. Ctrl+Win+F also enters and exits full screen." },
