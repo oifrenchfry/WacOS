@@ -16,5 +16,5 @@ GOOD TO KNOW
 - Software Update will say it cannot compare versions. That is on purpose: it cannot replace this build
   by itself. Choosing Update in WacOSSetup would still install the original project's release over it.
 - If you use the experimental Mac sign-in screen (AuthUX), turn it off before installing.
-- A processor test copy of WacOSShell.exe is replaced by this build. Finish that test first.
-  This build does not include the processor fix (pull request 7).
+- A processor test copy of WacOSShell.exe is replaced by this build. It includes the processor fix (pull request 7).
+ 
