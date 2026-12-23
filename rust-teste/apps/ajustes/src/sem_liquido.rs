@@ -33,6 +33,12 @@ const APPS_WACOS: &[(&str, &str)] = &[
     ("App Store", nomes::EXE_APPSTORE),
     ("Captura de Tela", nomes::EXE_SCREENSHOT),
     ("Terminal", nomes::EXE_TERMINAL),
+    ("Notas Adesivas", nomes::EXE_STICKIES),
+    ("Dicionário", nomes::EXE_DICTIONARY),
+    ("Catálogo de Fontes", nomes::EXE_FONTBOOK),
+    ("Xadrez", nomes::EXE_CHESS),
+    ("Gravador", nomes::EXE_VOICEMEMOS),
+    ("Bolsa", nomes::EXE_STOCKS),
 ];
 
 /// a lista gravada, em minúsculas

@@ -9,16 +9,9 @@
 //! - Sincronizar entre PCs (sincronia.rs): cifradas com uma frase que o usuário digita (o DPAPI só vale neste PC).
 
 use std::path::PathBuf;
+use std::time::SystemTime;
 
-use comum::windows::core::*;
-use comum::windows::Foundation::IAsyncOperation;
-use comum::windows::Security::Credentials::UI::*;
 use comum::windows::Win32::Foundation::*;
-use comum::windows::Win32::Security::Cryptography::*;
-use comum::windows::Win32::Security::*;
-use comum::windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-use comum::windows::Win32::System::WinRT::IUserConsentVerifierInterop;
-use comum::windows::Win32::System::WindowsProgramming::GetUserNameW;
 use comum::windows::Win32::UI::WindowsAndMessaging::*;
 use comum::app2d::{self, *};
 use comum::*;
@@ -27,103 +20,46 @@ use serde_json::{json, Value};
 use crate::texto::t;
 use crate::{a, dados};
 
-#[derive(Clone, Default, Debug, PartialEq)]
-pub struct Senha {
-    /// identidade estável (para sincronizar entre PCs sem duplicar)
-    pub id: String,
-    /// o site (dados::site_da_senha: o domínio sem "www."; fora do HTTPS na porta padrão, a origem inteira)
-    pub site: String,
-    pub usuario: String,
-    pub senha: String,
-    /// última mudança (segundos desde 1970)
-    pub mudado: i64,
-}
+// o cofre (o arquivo, o DPAPI, o CSV) fica na crate `cofre`, junto com o app Senhas
+pub use cofre::{de_json, dpapi_abrir, dpapi_cifrar, para_json, Senha};
 
-// ------------------------------------------------------------------ DPAPI
-pub fn dpapi_cifrar(b: &[u8]) -> Option<Vec<u8>> {
-    unsafe {
-        let entrada = CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 };
-        let mut saida = CRYPT_INTEGER_BLOB::default();
-        CryptProtectData(&entrada, w!("Safari"), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut saida).ok()?;
-        let v = std::slice::from_raw_parts(saida.pbData, saida.cbData as usize).to_vec();
-        let _ = LocalFree(HLOCAL(saida.pbData as *mut _));
-        Some(v)
-    }
-}
-pub fn dpapi_abrir(b: &[u8]) -> Option<Vec<u8>> {
-    unsafe {
-        let entrada = CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 };
-        let mut saida = CRYPT_INTEGER_BLOB::default();
-        CryptUnprotectData(&entrada, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut saida).ok()?;
-        let v = std::slice::from_raw_parts(saida.pbData, saida.cbData as usize).to_vec();
-        let _ = LocalFree(HLOCAL(saida.pbData as *mut _));
-        Some(v)
-    }
-}
+// ------------------------------------------------------------------ o cofre do perfil
+/// a última leitura: relida quando o perfil muda ou o arquivo muda (outra janela, o app Senhas, a sincronização)
+static CACHE: Global<Option<(PathBuf, Option<(SystemTime, u64)>, Vec<Senha>)>> = Global::new(None);
 
-// ------------------------------------------------------------------ o cofre
-fn arquivo() -> PathBuf {
-    dados::pasta_do_perfil().join("senhas.dat")
+fn marca(pasta: &std::path::Path) -> Option<(SystemTime, u64)> {
+    std::fs::metadata(cofre::arquivo(pasta)).ok().and_then(|m| Some((m.modified().ok()?, m.len())))
 }
-/// lido uma vez por janela (o arquivo é regravado a cada mudança)
-static CACHE: Global<Option<Vec<Senha>>> = Global::new(None);
-
-pub fn para_json(v: &[Senha]) -> Value {
-    Value::Array(v.iter().map(|s| json!({ "id": s.id, "site": s.site, "usuario": s.usuario, "senha": s.senha, "mudado": s.mudado })).collect())
-}
-pub fn de_json(j: &Value) -> Vec<Senha> {
-    let txt = |x: &Value, k: &str| x.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-    j.as_array()
-        .map(|a_| {
-            a_.iter()
-                .map(|x| Senha { id: txt(x, "id"), site: txt(x, "site"), usuario: txt(x, "usuario"), senha: txt(x, "senha"), mudado: x.get("mudado").and_then(|v| v.as_i64()).unwrap_or(0) })
-                .filter(|s| !s.site.is_empty() && !s.senha.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 pub fn todas() -> Vec<Senha> {
-    if let Some(v) = CACHE.get().as_ref() {
-        return v.clone();
-    }
-    let v = std::fs::read(arquivo()).ok().and_then(|b| dpapi_abrir(&b)).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|j| de_json(&j)).unwrap_or_default();
-    *CACHE.get() = Some(v.clone());
-    v
-}
-pub fn gravar(v: &[Senha]) {
-    *CACHE.get() = Some(v.to_vec());
-    let txt = para_json(v).to_string();
-    if let Some(c) = dpapi_cifrar(txt.as_bytes()) {
-        let p = arquivo();
-        let tmp = p.with_extension("tmp");
-        if std::fs::write(&tmp, c).is_ok() {
-            let _ = std::fs::rename(&tmp, &p);
+    let pasta = dados::pasta_do_perfil();
+    let m = marca(&pasta);
+    if let Some((p, n, v)) = CACHE.get().as_ref() {
+        if *p == pasta && *n == m {
+            return v.clone();
         }
     }
+    match cofre::ler(&pasta) {
+        Ok(v) => {
+            *CACHE.get() = Some((pasta, m, v.clone()));
+            v
+        }
+        Err(_) => Vec::new(),
+    }
 }
-/// outra janela (ou a sincronização) mudou o arquivo: lê de novo na próxima vez
+/// muda o cofre do perfil (lê do disco, aplica e grava de uma vez)
+pub fn alterar(f: impl FnOnce(&mut Vec<Senha>)) {
+    match cofre::alterar(&dados::pasta_do_perfil(), f) {
+        Ok(_) => esquecer_cache(),
+        Err(e) => crate::log(&format!("senhas: não gravou ({e:?})")),
+    }
+}
+/// relê o arquivo da próxima vez
 pub fn esquecer_cache() {
     *CACHE.get() = None;
 }
-pub fn novo_id() -> String {
-    let mut b = [0u8; 12];
-    unsafe {
-        let _ = BCryptGenRandom(None, &mut b, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-    }
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
 /// guarda (ou troca a senha de) um usuário num site
 pub fn guardar(site: &str, usuario: &str, senha: &str) {
-    let mut v = todas();
-    let agora = dados::agora();
-    if let Some(s) = v.iter_mut().find(|s| s.site == site && s.usuario == usuario) {
-        s.senha = senha.to_string();
-        s.mudado = agora;
-    } else {
-        v.push(Senha { id: novo_id(), site: site.into(), usuario: usuario.into(), senha: senha.into(), mudado: agora });
-    }
-    gravar(&v);
+    alterar(|v| cofre::guardar_em(v, site, usuario, senha));
 }
 
 // ------------------------------------------------------------------ na página
@@ -200,87 +136,10 @@ if(u&&!u.value&&d.u)set(u,d.u);set(p,d.p)};
 addEventListener('pointerup',quer,true);addEventListener('keyup',quer,true)})(__DADOS__)"#;
 
 // ------------------------------------------------------------------ CSV (Chrome, Edge, Firefox)
-/// uma linha de CSV com aspas ("a,b" e "" dentro)
-fn campos_csv(linha: &str) -> Vec<String> {
-    let mut v = Vec::new();
-    let mut cur = String::new();
-    let mut aspas = false;
-    let mut it = linha.chars().peekable();
-    while let Some(c) = it.next() {
-        match c {
-            '"' if aspas && it.peek() == Some(&'"') => {
-                cur.push('"');
-                it.next();
-            }
-            '"' => aspas = !aspas,
-            ',' if !aspas => v.push(std::mem::take(&mut cur)),
-            _ => cur.push(c),
-        }
-    }
-    v.push(cur);
-    v
-}
-/// junta as linhas (um campo entre aspas pode ter quebra de linha)
-fn linhas_csv(s: &str) -> Vec<String> {
-    let mut v = Vec::new();
-    let mut cur = String::new();
-    let mut aspas = false;
-    for c in s.chars() {
-        if c == '"' {
-            aspas = !aspas;
-        }
-        if (c == '\n' || c == '\r') && !aspas {
-            if !cur.trim().is_empty() {
-                v.push(std::mem::take(&mut cur));
-            }
-            cur.clear();
-            continue;
-        }
-        cur.push(c);
-    }
-    if !cur.trim().is_empty() {
-        v.push(cur);
-    }
-    v
-}
 /// importa um CSV; devolve quantas senhas entraram (as iguais não repetem; as mudadas atualizam)
 pub fn importar_csv(caminho: &str) -> usize {
-    let Ok(b) = std::fs::read(caminho) else { return 0 };
-    let s = String::from_utf8_lossy(b.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&b)).into_owned();
-    let linhas = linhas_csv(&s);
-    let Some(cab) = linhas.first() else { return 0 };
-    let cab: Vec<String> = campos_csv(cab).iter().map(|x| x.trim().to_lowercase()).collect();
-    let col = |nomes: &[&str]| cab.iter().position(|c| nomes.contains(&c.as_str()));
-    let (Some(cu), Some(cs)) = (col(&["url", "origin", "website", "login_uri"]), col(&["password", "login_password"])) else { return 0 };
-    let cn = col(&["username", "login_username", "user"]);
-    let mut v = todas();
-    let mut n = 0;
-    let agora = dados::agora();
-    for l in linhas.iter().skip(1) {
-        let f = campos_csv(l);
-        let url = f.get(cu).cloned().unwrap_or_default();
-        let senha = f.get(cs).cloned().unwrap_or_default();
-        let usuario = cn.and_then(|k| f.get(k).cloned()).unwrap_or_default();
-        // alguns gerenciadores exportam só o domínio ("exemplo.com"): conta como HTTPS
-        let url = if url.contains("://") || url.is_empty() { url } else { format!("https://{url}") };
-        let Some(site) = dados::site_da_senha(&url) else { continue };
-        if senha.is_empty() {
-            continue;
-        }
-        if let Some(x) = v.iter_mut().find(|x| x.site == site && x.usuario == usuario) {
-            if x.senha != senha {
-                x.senha = senha;
-                x.mudado = agora;
-                n += 1;
-            }
-        } else {
-            v.push(Senha { id: novo_id(), site, usuario, senha, mudado: agora });
-            n += 1;
-        }
-    }
-    if n > 0 {
-        gravar(&v);
-    }
+    let n = cofre::importar_csv(&dados::pasta_do_perfil(), caminho).unwrap_or(0);
+    esquecer_cache();
     n
 }
 
@@ -305,27 +164,13 @@ pub fn mostrando(id: &str) -> bool {
     MOSTRANDO.get().iter().any(|x| x == id)
 }
 
-/// o Windows Hello está configurado (rosto, digital ou PIN)?
-fn hello_disponivel() -> bool {
-    UserConsentVerifier::CheckAvailabilityAsync().and_then(|op| op.get()).is_ok_and(|v| v == UserConsentVerifierAvailability::Available)
-}
 /// Ajustes > Senhas > Desbloquear: o Windows Hello numa thread (a janela do Windows é de outro processo); a resposta
 /// volta por Ev::Desbloqueio. Sem o Hello, a senha da conta do Windows num campo mascarado
 pub fn desbloquear(r: RectF) {
     let h = a().hwnd.0 as isize;
+    let mensagem = t("Safari wants to show your saved passwords.");
     std::thread::spawn(move || {
-        let resposta = (|| -> Result<Option<bool>> {
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            }
-            if !hello_disponivel() {
-                return Ok(None);
-            }
-            let interop = factory::<UserConsentVerifier, IUserConsentVerifierInterop>()?;
-            let op: IAsyncOperation<UserConsentVerificationResult> = unsafe { interop.RequestVerificationForWindowAsync(HWND(h as *mut _), &HSTRING::from(t("Safari wants to show your saved passwords.")))? };
-            Ok(Some(op.get()? == UserConsentVerificationResult::Verified))
-        })()
-        .unwrap_or(Some(false));
+        let resposta = cofre::pedir_hello(h, &mensagem);
         crate::web::postar_em(HWND(h as *mut _), crate::web::Ev::Desbloqueio(resposta, r.left, r.top, r.right, r.bottom));
     });
 }
@@ -343,7 +188,7 @@ pub fn resposta_desbloqueio(ok: Option<bool>, r: RectF) {
 fn pedir_senha_da_conta(r: RectF) {
     app2d::field_open(r, "", 13.0, false, |texto, tecla| {
         if tecla == 0x0D && !texto.is_empty() {
-            if confere_senha_da_conta(&texto) {
+            if cofre::confere_senha_da_conta(&texto) {
                 abrir_por_5_min();
             } else {
                 message_box(&t("The password is incorrect."), "Safari", MB_OK | MB_ICONWARNING);
@@ -359,41 +204,6 @@ fn pedir_senha_da_conta(r: RectF) {
         }
     }
 }
-/// confere a senha da conta atual do Windows (conta Microsoft: "MicrosoftAccount\e-mail", como a tela de bloqueio)
-fn confere_senha_da_conta(senha: &str) -> bool {
-    use comum::windows::Win32::NetworkManagement::NetManagement::*;
-    unsafe {
-        let mut u = [0u16; 256];
-        let mut n = u.len() as u32;
-        if GetUserNameW(PWSTR(u.as_mut_ptr()), &mut n).is_err() {
-            return false;
-        }
-        let usuario = String::from_utf16_lossy(&u[..(n as usize).saturating_sub(1)]);
-        let mut msa = String::new();
-        let mut p24: *mut u8 = std::ptr::null_mut();
-        if NetUserGetInfo(None, PCWSTR(u.as_ptr()), 24, &mut p24) == NERR_Success && !p24.is_null() {
-            let ui24 = &*(p24 as *const USER_INFO_24);
-            if ui24.usri24_internet_identity.as_bool() && !ui24.usri24_internet_principal_name.is_null() {
-                msa = ui24.usri24_internet_principal_name.to_string().unwrap_or_default();
-            }
-            NetApiBufferFree(Some(p24 as *const _));
-        }
-        let (quem, dominio) = if msa.is_empty() { (usuario, Some(".".to_string())) } else { (format!("MicrosoftAccount\\{msa}"), None) };
-        let mut pw: Vec<u16> = senha.encode_utf16().collect();
-        pw.push(0);
-        let dw = dominio.map(|d| wz(&d));
-        let mut tok = HANDLE::default();
-        let r = LogonUserW(pc(&wz(&quem)), dw.as_ref().map(|d| pc(d)).unwrap_or(PCWSTR::null()), PCWSTR(pw.as_ptr()), LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, &mut tok);
-        for c in pw.iter_mut() {
-            std::ptr::write_volatile(c, 0);
-        }
-        if !tok.is_invalid() {
-            let _ = CloseHandle(tok);
-        }
-        r.is_ok()
-    }
-}
-
 // ------------------------------------------------------------------ Ajustes > Senhas
 /// os botões da lista: 10000+i copiar, 12000+i mostrar/esconder, 14000+i editar, 16000+i apagar
 pub const MAX_LISTA: usize = 1500;
@@ -408,7 +218,8 @@ pub fn acao_ajustes(k: u16, r: RectF) {
     abrir_por_5_min();
     match k {
         10000..=11999 => {
-            let _ = clipboard_set_text(a().hwnd, &s.senha);
+            // fora do histórico da área de transferência
+            let _ = cofre::copiar_segredo(a().hwnd, &s.senha);
         }
         12000..=13999 => {
             let m = MOSTRANDO.get();
@@ -422,12 +233,12 @@ pub fn acao_ajustes(k: u16, r: RectF) {
             let id = s.id.clone();
             app2d::field_open(r, &s.senha, 13.0, false, move |texto, tecla| {
                 if tecla == 0x0D && !texto.is_empty() {
-                    let mut v = todas();
-                    if let Some(x) = v.iter_mut().find(|x| x.id == id) {
-                        x.senha = texto;
-                        x.mudado = dados::agora();
-                    }
-                    gravar(&v);
+                    alterar(|v| {
+                        if let Some(x) = v.iter_mut().find(|x| x.id == id) {
+                            x.senha = texto;
+                            x.mudado = dados::agora();
+                        }
+                    });
                     crate::invalidar();
                 }
             });
@@ -435,9 +246,7 @@ pub fn acao_ajustes(k: u16, r: RectF) {
         16000..=17999 => {
             let q = format!("{} “{}” — {}?", t("Delete the password for"), if s.usuario.is_empty() { "—" } else { &s.usuario }, s.site);
             if message_box(&q, "Safari", MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
-                let mut v = todas();
-                v.retain(|x| x.id != s.id);
-                gravar(&v);
+                alterar(|v| v.retain(|x| x.id != s.id));
                 // a sincronização não traz de volta o que foi apagado aqui
                 dados::anotar_senha_apagada(&s.id);
             }
