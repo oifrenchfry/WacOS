@@ -252,7 +252,7 @@ fn zip_entry(z: &zip::read::ZipFile<'_, File>) -> Result<Entry> {
         return Err(invalid().into());
     }
     Ok(Entry {
-        path: safe_name(z.name())?,
+        path: safe_name(&z.name()?)?,
         directory: z.is_dir(),
         size: Some(z.size()),
         packed: Some(z.compressed_size()),
@@ -488,12 +488,13 @@ fn run_rar<T>(
         let diagnostic = errors.join().map_err(|_| invalid())?;
         cancelled(cancel)?;
         let message = String::from_utf8_lossy(&diagnostic).to_ascii_lowercase();
-        // com a senha errada vinda da entrada, o UnRAR pede outra, chega ao fim dela e sai com 255 (ou avisa no erro)
+        // com a senha errada vinda da entrada, o UnRAR pede outra e chega ao fim dela: no Windows sai com 12 (erro de
+        // leitura), no Linux com 255, e com -inul não escreve nada
         if kind == RarKind::Rar && status.code() == Some(11)
             || kind == RarKind::Rar
                 && piped
                 && !status.success()
-                && (status.code() == Some(255) || message.contains("incorrect"))
+                && (matches!(status.code(), Some(12 | 255)) || message.contains("incorrect"))
             || kind == RarKind::Seven
                 && (message.contains("wrong password")
                     || message.contains("encrypted archive")
@@ -1342,7 +1343,11 @@ mod tests {
                 .map(|t| &t.1)
                 .find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name)))
         };
-        let (seven, unrar, rar) = (program("7z.exe"), program("UnRAR.exe"), program("Rar.exe"));
+        let (seven, unrar) = (program("7z.exe"), program("UnRAR.exe"));
+        // o Rar.exe (só para criar os arquivos do teste) fica ao lado: rar_tools guarda um programa de cada tipo
+        let rar = unrar
+            .map(|p| p.with_file_name("Rar.exe"))
+            .filter(|p| p.is_file());
         // no CI os programas têm de estar lá: sem isto o teste passaria sem testar nada
         if std::env::var_os("WACOS_TEST_TOOLS").is_some() {
             assert!(seven.is_some(), "7z.exe not found");
@@ -1371,7 +1376,7 @@ mod tests {
             cases.push((RarKind::Seven, seven, make(seven, &["a", "-psecret 1"], "d.7z")?));
             cases.push((RarKind::Seven, seven, make(seven, &["a", "-psecret 1", "-mhe=on"], "h.7z")?));
         }
-        if let (Some(rar), Some(unrar)) = (rar, unrar) {
+        if let (Some(rar), Some(unrar)) = (rar.as_ref(), unrar) {
             cases.push((RarKind::Rar, unrar, make(rar, &["a", "-idq", "-psecret 1"], "d.rar")?));
             cases.push((RarKind::Rar, unrar, make(rar, &["a", "-idq", "-hpsecret 1"], "h.rar")?));
         }
@@ -1394,6 +1399,11 @@ mod tests {
             assert_eq!(bytes, b"hello", "{what}");
             let wrong = run_rar(program, kind, extract, &file, Some("a.txt"), "wrong", &cancel, read);
             assert!(wrong.is_err_and(|e| password_error(e.as_ref())), "{what}: wrong password");
+            // com os nomes cifrados a senha errada já aparece na lista
+            if file.file_stem().is_some_and(|n| n == "h") {
+                let wrong = run_rar(program, kind, list, &file, None, "wrong", &cancel, read);
+                assert!(wrong.is_err_and(|e| password_error(e.as_ref())), "{what}: wrong password in the list");
+            }
         }
         Ok(())
     }
