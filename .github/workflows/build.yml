@@ -27,18 +27,12 @@ jobs:
       - name: Rust targets
         run: rustup target add i686-pc-windows-msvc
 
+      # diagnostic branch: only the Shell, then publish it for download
       - name: Build
-        run: |
-          cargo build --release --workspace
-          if ($LASTEXITCODE) { exit 1 }
-          cargo build --profile dll -p wacos-janelas -p wacos-dialogo
-          if ($LASTEXITCODE) { exit 1 }
-          cargo build --profile dll --target i686-pc-windows-msvc -p wacos-janelas -p wacos-dialogo
-          if ($LASTEXITCODE) { exit 1 }
-          cargo build --release --target i686-pc-windows-msvc -p wacos-gancho
-          if ($LASTEXITCODE) { exit 1 }
+        run: cargo build --release -p wacos-shell
 
-      # the unit tests of the security-related crates; informative for now, it does not fail the run
-      - name: Tests
-        continue-on-error: true
-        run: cargo test --no-fail-fast -p wacos-safari -p wacos-arquivador -p wacos-shell -p wacos-ajustes
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WacOSShell-diagnostic
+          path: rust-teste/target/release/WacOSShell.exe
+          if-no-files-found: error
