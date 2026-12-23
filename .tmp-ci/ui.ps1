@@ -3,6 +3,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.Security
 Add-Type -TypeDefinition @"
 using System; using System.Runtime.InteropServices;
 public class W {
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode)] public static extern bool LogonUser(string u, string d, string p, int type, int prov, out IntPtr tok);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f,int x,int y,uint d,UIntPtr e);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
@@ -51,6 +52,8 @@ function WaitWindow($cls, $sec = 30) {
 $pw = 'Wacos-Teste26'
 net user $env:USERNAME $pw | Out-Null
 Check 'account password set' ($LASTEXITCODE -eq 0)
+$tok = [IntPtr]::Zero
+Check 'sign in once with the new password' ([W]::LogonUser($env:USERNAME, '.', $pw, 2, 0, [ref]$tok))
 function RoundTrip { try { $c = [Security.Cryptography.ProtectedData]::Protect([byte[]](1,2,3), $null, 'CurrentUser'); ([Security.Cryptography.ProtectedData]::Unprotect($c, $null, 'CurrentUser')).Length -eq 3 } catch { $false } }
 if (-not (RoundTrip)) {
   Write-Output "::notice::DPAPI broke after the password reset; making a new master key"
@@ -74,6 +77,7 @@ Keys 'wrong-password{ENTER}'; Sleep2 3
 Shot '02-wrong'
 Keys "$pw{ENTER}"; Sleep2 4
 Shot '03-unlocked'
+Check 'the vault Safari saved still opens after unlocking' (@(Vault | % { $_ }).Count -eq 3 -and -not (Get-ChildItem "$dir\senhas-ilegivel-*"))
 # new password: "+", site, Tab, user, then "Create Strong Password" and Save
 Click $h 474 26
 Keys 'https://www.Test-Site.com/login{TAB}'; Keys 'jarrett-test'
@@ -81,7 +85,7 @@ Click $h 608 300
 Shot '04-new'
 Click $h 890 373; Sleep2 2
 Shot '05-saved'
-$v = Vault
+$v = @(Vault | % { $_ })
 $new = $v | ? site -eq 'test-site.com'
 Check 'new entry saved in Safari vault' ($null -ne $new -and $new.usuario -eq 'jarrett-test' -and $new.senha.Length -eq 20) "entries=$($v.Count)"
 # copy the password of the selected (new) entry
@@ -104,7 +108,7 @@ Click $h 350 82
 Click $h 594 299
 Shot '08-confirm'
 Keys '{LEFT}{ENTER}'; Sleep2 2
-$v = Vault
+$v = @(Vault | % { $_ })
 $gone = -not ($v | ? id -eq 'a1')
 Check 'delete removes the entry' $gone "entries=$($v.Count)"
 $del = Get-Content "$dir\senhas_apagadas.txt" -ErrorAction SilentlyContinue
