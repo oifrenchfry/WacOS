@@ -363,10 +363,7 @@ fn criar_player(h: HWND) -> Result<MediaPlayer> {
         avisar(M_FIM);
         Ok(())
     }))?;
-    p.MediaFailed(&TypedEventHandler::new(move |_, e: &Option<MediaPlayerFailedEventArgs>| {
-        if let Some(e) = e {
-            let _ = std::fs::write("C:\\wacos-teste\\midia.txt", format!("{:?} {:?} {}", e.Error(), e.ExtendedErrorCode(), e.ErrorMessage().map(|m| m.to_string()).unwrap_or_default()));
-        }
+    p.MediaFailed(&TypedEventHandler::new(move |_, _| {
         avisar(M_FALHOU);
         Ok(())
     }))?;
