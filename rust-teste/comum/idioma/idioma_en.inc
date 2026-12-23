@@ -1,5 +1,12 @@
 // Traduções que entraram no main depois do ponto do porte (4d4a898..88055ba), lidas pelo build.rs junto com src/comum
 // textos que ainda apareciam em português (Ajustes, Finder, Time Machine e voz)
+// Fotos: álbuns
+{ L"Álbum Sem Título", L"Untitled Album" },
+{ L"Novo Álbum", L"New Album" },
+{ L"Adicionar ao Álbum", L"Add to Album" },
+{ L"Remover do Álbum", L"Remove from Album" },
+{ L"Apagar este álbum? As fotos continuam na biblioteca.", L"Delete this album? The photos stay in your library." },
+{ L"Clique com o botão direito numa foto para adicioná-la a este álbum.", L"Right-click a photo to add it to this album." },
 // Música: playlists
 { L"Playlists", L"Playlists" },
 { L"Adicionar à Playlist", L"Add to Playlist" },

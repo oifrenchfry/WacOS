@@ -1,19 +1,19 @@
-//! As playlists: um arquivo de texto em %APPDATA%\Shell, com "#playlist Nome" seguido do caminho de cada música, na
-//! ordem. Só contas e o arquivo: a tela está no main.rs.
+//! Listas de arquivos com nome (as playlists do Música, os álbuns do Fotos): um arquivo de texto em %APPDATA%\Shell,
+//! com "#lista Nome" seguido do caminho de cada arquivo, na ordem.
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Playlist {
+pub struct Lista {
     pub name: String,
     pub files: Vec<String>,
 }
 
-const MARCA: &str = "#playlist ";
+const MARCA: &str = "#lista ";
 
-pub fn ler(texto: &str) -> Vec<Playlist> {
-    let mut v: Vec<Playlist> = Vec::new();
+pub fn ler(texto: &str) -> Vec<Lista> {
+    let mut v: Vec<Lista> = Vec::new();
     for l in texto.trim_start_matches('\u{feff}').lines() {
         if let Some(n) = l.strip_prefix(MARCA) {
-            v.push(Playlist { name: n.trim().to_string(), files: Vec::new() });
+            v.push(Lista { name: n.trim().to_string(), files: Vec::new() });
         } else if let Some(p) = v.last_mut() {
             if !l.trim().is_empty() {
                 p.files.push(l.to_string());
@@ -22,7 +22,7 @@ pub fn ler(texto: &str) -> Vec<Playlist> {
     }
     v
 }
-pub fn escrever(v: &[Playlist]) -> String {
+pub fn escrever(v: &[Lista]) -> String {
     let mut s = String::new();
     for p in v {
         s += MARCA;
@@ -35,9 +35,9 @@ pub fn escrever(v: &[Playlist]) -> String {
     }
     s
 }
-/// o nome sem quebras de linha e sem repetir o de outra playlist ("Nome", "Nome 2"…); `menos` é a que está sendo
+/// o nome sem quebras de linha e sem repetir o de outra lista ("Nome", "Nome 2"…); `menos` é a que está sendo
 /// renomeada
-pub fn nome_livre(v: &[Playlist], nome: &str, menos: Option<usize>) -> String {
+pub fn nome_livre(v: &[Lista], nome: &str, menos: Option<usize>) -> String {
     let base: String = nome.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_string();
     let existe = |n: &str| v.iter().enumerate().any(|(i, p)| Some(i) != menos && p.name.to_lowercase() == n.to_lowercase());
     let mut n = base.clone();
@@ -48,16 +48,16 @@ pub fn nome_livre(v: &[Playlist], nome: &str, menos: Option<usize>) -> String {
     }
     n
 }
-/// acrescenta no fim o que ainda não está na playlist (o Windows não diferencia maiúsculas nos caminhos)
-pub fn acrescentar(p: &mut Playlist, files: &[String]) {
+/// acrescenta no fim o que ainda não está na lista (o Windows não diferencia maiúsculas nos caminhos)
+pub fn acrescentar(p: &mut Lista, files: &[String]) {
     for f in files {
         if !p.files.iter().any(|x| x.to_lowercase() == f.to_lowercase()) {
             p.files.push(f.clone());
         }
     }
 }
-/// troca a música `i` com a de cima (d = -1) ou a de baixo (d = 1); devolve onde ela ficou
-pub fn mover(p: &mut Playlist, i: usize, d: i32) -> usize {
+/// troca o item `i` com a de cima (d = -1) ou a de baixo (d = 1); devolve onde ela ficou
+pub fn mover(p: &mut Lista, i: usize, d: i32) -> usize {
     let j = i as i32 + d;
     if i >= p.files.len() || j < 0 || j as usize >= p.files.len() {
         return i;
@@ -66,15 +66,12 @@ pub fn mover(p: &mut Playlist, i: usize, d: i32) -> usize {
     j as usize
 }
 
-fn arquivo() -> std::path::PathBuf {
-    comum::util::data_path("musica-playlists.txt")
+pub fn carregar(arquivo: &str) -> Vec<Lista> {
+    std::fs::read_to_string(crate::util::data_path(arquivo)).map(|t| ler(&t)).unwrap_or_default()
 }
-pub fn carregar() -> Vec<Playlist> {
-    std::fs::read_to_string(arquivo()).map(|t| ler(&t)).unwrap_or_default()
-}
-/// grava num arquivo ao lado e troca: uma queda no meio não apaga as playlists
-pub fn salvar(v: &[Playlist]) {
-    let p = arquivo();
+/// grava num arquivo ao lado e troca: uma queda no meio não apaga as listas
+pub fn salvar(arquivo: &str, v: &[Lista]) {
+    let p = crate::util::data_path(arquivo);
     let tmp = p.with_extension("tmp");
     if std::fs::write(&tmp, escrever(v)).is_ok() {
         let _ = std::fs::rename(&tmp, &p);
@@ -85,15 +82,15 @@ pub fn salvar(v: &[Playlist]) {
 mod testes {
     use super::*;
 
-    fn pl(n: &str, f: &[&str]) -> Playlist {
-        Playlist { name: n.into(), files: f.iter().map(|s| s.to_string()).collect() }
+    fn pl(n: &str, f: &[&str]) -> Lista {
+        Lista { name: n.into(), files: f.iter().map(|s| s.to_string()).collect() }
     }
 
     #[test]
     fn vai_e_volta() {
         let v = vec![pl("Manhã", &["C:\\Música\\a.mp3", "C:\\Música\\#b.mp3"]), pl("Vazia", &[])];
         assert_eq!(ler(&escrever(&v)), v);
-        assert_eq!(ler("\u{feff}lixo antes\r\n#playlist X\r\n\r\nC:\\a.mp3\r\n"), vec![pl("X", &["C:\\a.mp3"])]);
+        assert_eq!(ler("\u{feff}lixo antes\r\n#lista X\r\n\r\nC:\\a.mp3\r\n"), vec![pl("X", &["C:\\a.mp3"])]);
     }
 
     #[test]

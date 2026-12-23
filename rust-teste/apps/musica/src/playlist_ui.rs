@@ -3,10 +3,15 @@
 
 use comum::ctxmenu::{self, Item};
 
-use super::playlists as pls;
+use comum::listas as pls;
 use super::*;
 
 const LINHA: f32 = 30.0;
+pub const ARQUIVO: &str = "musica-playlists.txt";
+
+fn salvar() {
+    pls::salvar(ARQUIVO, &a().playlists);
+}
 
 /// onde começa o título "Playlists" (embaixo das quatro vistas), nos dois desenhos da barra lateral
 fn topo() -> f32 {
@@ -121,10 +126,10 @@ pub fn abrir(j: usize) {
 pub fn nova(files: &[String]) {
     field_close();
     let nome = pls::nome_livre(&a().playlists, &tr("Nova Playlist"), None);
-    let mut p = pls::Playlist { name: nome, files: Vec::new() };
+    let mut p = pls::Lista { name: nome, files: Vec::new() };
     pls::acrescentar(&mut p, files);
     a().playlists.push(p);
-    pls::salvar(&a().playlists);
+    salvar();
     let j = a().playlists.len() - 1;
     a().search.clear();
     a().side_scroll = rolagem_max(size().height);
@@ -139,7 +144,7 @@ pub fn renomear(j: usize) {
         if key != VK_ESCAPE.0 as i32 && !t.trim().is_empty() && j < a().playlists.len() {
             let n = pls::nome_livre(&a().playlists, &t, Some(j));
             a().playlists[j].name = n;
-            pls::salvar(&a().playlists);
+            salvar();
             invalidate();
         }
     });
@@ -150,7 +155,7 @@ fn apagar(j: usize) {
         return;
     }
     a().playlists.remove(j);
-    pls::salvar(&a().playlists);
+    salvar();
     if a().view == 4 {
         if a().pl == j {
             a().view = 3;
@@ -168,7 +173,7 @@ fn tirar(k: usize) {
         return;
     }
     a().playlists[j].files.remove(pos);
-    pls::salvar(&a().playlists);
+    salvar();
     build_rows();
     a().sel_row = (k as i32).min(a().rows.len() as i32 - 1);
     invalidate();
@@ -180,7 +185,7 @@ fn mover(k: usize, d: i32) {
         return;
     }
     pls::mover(&mut a().playlists[j], pos, d);
-    pls::salvar(&a().playlists);
+    salvar();
     build_rows();
     a().sel_row = (k as i32 + d).clamp(0, a().rows.len() as i32 - 1);
     invalidate();
@@ -213,7 +218,7 @@ fn adicionar(id: i32, files: &[String]) {
         nova(files);
     } else if let Some(p) = a().playlists.get_mut((id - 101) as usize) {
         pls::acrescentar(p, files);
-        pls::salvar(&a().playlists);
+        salvar();
         if a().view == 4 {
             build_rows();
         }

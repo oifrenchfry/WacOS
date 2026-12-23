@@ -1,11 +1,10 @@
 //! Música (src\musica\main.cpp): a pasta Música do usuário (Recentes, Artistas, Álbuns, Músicas) tocada pelo
 //! MediaPlayer do Windows (WinRT), com o "Tocando Agora" preenchido (nome, artista e capa).
 //! No modo --foto não procura outra janela aberta nem toca nada.
-//! Playlists (playlists.rs guarda; playlist_ui.rs põe na barra lateral e nos menus).
+//! Playlists (comum::listas guarda; playlist_ui.rs põe na barra lateral e nos menus).
 #![windows_subsystem = "windows"]
 
 mod playlist_ui;
-mod playlists;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -87,7 +86,7 @@ struct App {
     sort_by: i32,
     hits: Vec<Hit>,
     smtc_gen: std::sync::Arc<std::sync::atomic::AtomicI32>,
-    playlists: Vec<playlists::Playlist>,
+    playlists: Vec<comum::listas::Lista>,
     /// a playlist aberta (view 4)
     pl: usize,
     /// de cada linha, a posição dela na playlist
@@ -862,6 +861,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 let _ = SetForegroundWindow(h);
                 return LRESULT(1);
             }
+            WM_CTLCOLOREDIT => return field_colors(comum::windows::Win32::Graphics::Gdi::HDC(w_.0 as *mut _), if dark() { colorref(44, 44, 46) } else { colorref(255, 255, 255) }),
             // o campo de nome perdeu o foco
             0x804D /* WM_APP + 77 */ => {
                 field_close();
@@ -1067,7 +1067,7 @@ fn main() {
         std::process::exit(1);
     }
     *A.get() = Some(App { sb: 200.0, tb: 70.0, rowh: 28.0, scanning: true, view: 3, sel_row: -1, pos: -1, volume: 0.8, ..Default::default() });
-    a().playlists = playlists::carregar();
+    a().playlists = comum::listas::carregar(playlist_ui::ARQUIVO);
     if let Some(v) = arg_valor("--visao") {
         a().view = v.parse().unwrap_or(3);
         if a().view == 4 && a().playlists.is_empty() {
