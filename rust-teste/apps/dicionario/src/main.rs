@@ -1,5 +1,7 @@
-//! Dicionário (o Dictionary do macOS): definições do Wiktionary (em inglês, de palavras de várias línguas) e o
-//! resumo da Wikipedia na língua do WacOS. Precisa de internet. Histórico em %APPDATA%\Shell\dicionario.txt.
+//! Dicionário (o Dictionary do macOS): definições do Wiktionary (em inglês, de palavras de várias línguas), sinônimos
+//! do Datamuse (só em inglês) e o resumo da Wikipedia na língua do WacOS, juntos em "Todos" ou um de cada vez.
+//! Clicar numa palavra procura por ela. Precisa de internet. Histórico e tamanho do texto em
+//! %APPDATA%\Shell\dicionario.txt.
 //!
 //!   WacOSDictionary [palavra] [--foto saida.png]
 #![windows_subsystem = "windows"]
@@ -23,12 +25,20 @@ const WM_RESPOSTA: u32 = WM_APP + 5;
 const WM_SUGESTOES: u32 = WM_APP + 6;
 const WM_FIELDLOST: u32 = WM_APP + 77;
 const TIMER_DIGITACAO: usize = 1;
+const AGENTE_TES: &str = "WacOS-Dictionary/1.0";
+const HOST_TES: &str = "api.datamuse.com";
+/// a faixa das fontes, embaixo da barra
+const FAIXA: f32 = 34.0;
 const AGENTE: &str = "WacOS-Dictionary/1.0";
 const HOST_DIC: &str = "en.wiktionary.org";
 
-const ABA_DIC: usize = 0;
+const DIC: usize = 0;
+const TES: usize = 1;
+const WIKI: usize = 2;
+/// a aba 0 junta as três fontes; as outras são uma fonte (aba - 1)
+const TODAS: usize = 0;
 
-/// (aba, pedido, blocos; None = não achou; Err = sem rede)
+/// (fonte, pedido, blocos; None = não achou; Err = sem rede)
 type Resposta = (usize, u32, std::result::Result<Option<Vec<Bloco>>, ()>);
 
 #[derive(Clone, Copy)]
@@ -38,14 +48,21 @@ enum Alvo {
     Avancar,
     Aba(usize),
     Item(usize),
+    Texto(i8),
 }
 
 #[derive(Default)]
 struct App {
     palavra: String,
     aba: usize,
-    /// por aba: None = carregando
-    conteudo: [Option<std::result::Result<Option<Vec<Bloco>>, ()>>; 2],
+    /// por fonte: None = ainda não veio
+    conteudo: [Option<std::result::Result<Option<Vec<Bloco>>, ()>>; 3],
+    pedidas: [bool; 3],
+    /// tamanho do texto (1.0 = normal)
+    escala: f32,
+    /// o texto desenhado, para saber em que palavra se clicou: (layout, x, y, texto)
+    textos: Vec<(IDWriteTextLayout, f32, f32, Vec<u16>)>,
+    sobre_palavra: bool,
     sugestoes: Vec<String>,
     digitado: String,
     historico: Vec<String>,
@@ -80,11 +97,28 @@ fn enviar<T>(h: usize, m: u32, w_: usize, v: T) {
     }
 }
 
-fn buscar(aba: usize, palavra: String, pedido: u32) {
+fn salvar() {
+    if modo_foto() {
+        return;
+    }
+    let mut v = vec![format!("#tam={:.2}", a().escala)];
+    v.extend(a().recentes.iter().cloned());
+    write_lines(&data_path("dicionario.txt"), &v);
+}
+
+fn buscar(fonte: usize, palavra: String, pedido: u32) {
     let h = wnd().0 as usize;
     let lingua = lingua_wiki();
+    let (rotulo_syn, rotulo_ant) = (tr("SINÔNIMOS"), tr("ANTÔNIMOS"));
     std::thread::spawn(move || {
-        let r: std::result::Result<Option<Vec<Bloco>>, ()> = if aba == ABA_DIC {
+        let r: std::result::Result<Option<Vec<Bloco>>, ()> = if fonte == TES {
+            let pegar = |rel: &str| {
+                rede::get(HOST_TES, &format!("/words?max=60&{rel}={}", rede::url_encode(&palavra.to_lowercase())), AGENTE_TES, 1 << 20)
+                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+                    .ok_or(())
+            };
+            pegar("rel_syn").and_then(|syn| pegar("rel_ant").map(|ant| texto::sinonimos(&syn, &ant, &palavra, &rotulo_syn, &rotulo_ant)))
+        } else if fonte == DIC {
             let pegar = |p: &str| rede::get(HOST_DIC, &format!("/api/rest_v1/page/definition/{}", caminho_titulo(p)), AGENTE, 2 << 20).ok_or(());
             pegar(&palavra).and_then(|b| {
                 let j = String::from_utf8_lossy(&b).into_owned();
@@ -104,7 +138,7 @@ fn buscar(aba: usize, palavra: String, pedido: u32) {
                 .map(|b| texto::resumo(&String::from_utf8_lossy(&b)))
                 .ok_or(())
         };
-        enviar::<Resposta>(h, WM_RESPOSTA, 0, (aba, pedido, r));
+        enviar::<Resposta>(h, WM_RESPOSTA, 0, (fonte, pedido, r));
     });
 }
 
@@ -123,21 +157,65 @@ fn sugerir(prefixo: String) {
     });
 }
 
+fn fontes_da_aba(aba: usize) -> std::ops::Range<usize> {
+    if aba == TODAS {
+        DIC..WIKI + 1
+    } else {
+        aba - 1..aba
+    }
+}
+
+/// pede o que a aba mostra e ainda não veio (ou falhou)
 fn carregar_aba() {
-    let aba = a().aba;
-    if a().palavra.is_empty() || matches!(a().conteudo[aba], Some(Ok(_))) {
+    if a().palavra.is_empty() {
         return;
     }
-    a().conteudo[aba] = None;
-    buscar(aba, a().palavra.clone(), PEDIDO.load(Ordering::SeqCst));
+    for f in fontes_da_aba(a().aba) {
+        let falhou = matches!(a().conteudo[f], Some(Err(())));
+        if !a().pedidas[f] || falhou {
+            a().pedidas[f] = true;
+            a().conteudo[f] = None;
+            buscar(f, a().palavra.clone(), PEDIDO.load(Ordering::SeqCst));
+        }
+    }
+}
+
+/// o que a aba mostra: os blocos, ou o aviso
+fn visivel() -> std::result::Result<Vec<Bloco>, String> {
+    let s = a();
+    let fontes = fontes_da_aba(s.aba);
+    let nomes = [tr("Dicionário"), tr("Sinônimos"), "Wikipedia".to_string()];
+    let mut blocos: Vec<Bloco> = Vec::new();
+    for f in fontes.clone() {
+        if let Some(Ok(Some(b))) = &s.conteudo[f] {
+            if s.aba == TODAS {
+                // a palavra aparece uma vez só
+                let tem_titulo = !blocos.is_empty();
+                blocos.push((Estilo::Secao, nomes[f].to_uppercase()));
+                blocos.extend(b.iter().filter(|x| !tem_titulo || x.0 != Estilo::Titulo).cloned());
+            } else {
+                blocos.extend(b.iter().cloned());
+            }
+        }
+    }
+    if !blocos.is_empty() {
+        Ok(blocos)
+    } else if fontes.clone().any(|f| s.conteudo[f].is_none()) {
+        Err(tr("Procurando…"))
+    } else if fontes.clone().all(|f| matches!(s.conteudo[f], Some(Err(())))) {
+        Err(tr("Sem conexão com a internet"))
+    } else {
+        Err(tr("Nenhuma entrada encontrada"))
+    }
 }
 
 fn mostrar(palavra: &str) {
     a().palavra = palavra.to_string();
-    a().conteudo = [None, None];
+    a().conteudo = [None, None, None];
+    a().pedidas = [false; 3];
     a().scroll = 0.0;
     PEDIDO.fetch_add(1, Ordering::SeqCst);
-    buscar(a().aba, a().palavra.clone(), PEDIDO.load(Ordering::SeqCst));
+    carregar_aba();
     invalidate();
 }
 
@@ -156,9 +234,7 @@ fn procurar(palavra: &str) {
     s.recentes.retain(|r| r != &p);
     s.recentes.insert(0, p.clone());
     s.recentes.truncate(50);
-    if !modo_foto() {
-        write_lines(&data_path("dicionario.txt"), &a().recentes);
-    }
+    salvar();
     a().sugestoes.clear();
     a().digitado.clear();
     mostrar(&p);
@@ -215,7 +291,7 @@ fn texto_do_campo() -> Option<String> {
 }
 
 /// altura de um texto quebrado em `larg`; desenha quando `em` tem a posição
-fn paragrafo(t: &str, f: &IDWriteTextFormat, x: f32, y: f32, larg: f32, cor: Cor, visivel: f32) -> f32 {
+fn paragrafo(t: &str, f: &IDWriteTextFormat, x: f32, y: f32, larg: f32, cor: Cor, visivel: f32, clicavel: bool) -> f32 {
     unsafe {
         let v = w(t);
         let Ok(l) = dw().CreateTextLayout(&v, f, larg.max(40.0), 100_000.0) else { return 0.0 };
@@ -226,9 +302,26 @@ fn paragrafo(t: &str, f: &IDWriteTextFormat, x: f32, y: f32, larg: f32, cor: Cor
         if y + m.height > 0.0 && y < visivel {
             br().SetColor(&cor);
             rt().DrawTextLayout(pt(x, y), &l, br(), comum::windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            if clicavel {
+                a().textos.push((l.clone(), x, y, v.clone()));
+            }
         }
         m.height
     }
+}
+
+/// a palavra do texto desenhado em (x, y)
+fn palavra_no_ponto(x: f32, y: f32) -> Option<String> {
+    if x < LADO || y < BARRA + FAIXA {
+        return None;
+    }
+    for (l, lx, ly, v) in &a().textos {
+        let (mut fim, mut dentro, mut m) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
+        if unsafe { l.HitTestPoint(x - lx, y - ly, &mut fim, &mut dentro, &mut m) }.is_ok() && dentro.as_bool() {
+            return texto::palavra_em(v, m.textPosition as usize);
+        }
+    }
+    None
 }
 
 fn formato(tam: f32, peso: DWRITE_FONT_WEIGHT, italico: bool, fam: &str) -> IDWriteTextFormat {
@@ -241,6 +334,7 @@ fn paint() {
         return;
     }
     a().hits.clear();
+    a().textos.clear();
     let dark = dark();
     let sz = size();
     let tinta = if dark { rgb(245, 245, 247, 1.0) } else { rgb(29, 29, 31, 1.0) };
@@ -252,40 +346,45 @@ fn paint() {
     let serif = if has_font("Baskerville Old Face") && !idioma::rtl() { "Baskerville Old Face" } else { "Georgia" };
     let x = LADO + 28.0;
     let larg = sz.width - x - 28.0;
-    push_clip(rf(LADO, BARRA, sz.width, sz.height));
-    let mut y = BARRA + 16.0 - a().scroll;
+    push_clip(rf(LADO, BARRA + FAIXA, sz.width, sz.height));
+    let mut y = BARRA + FAIXA + 12.0 - a().scroll;
     let centro = fmt_wa(14.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
     let aviso = |t: &str| text(t, &centro, rf(LADO, BARRA, sz.width, sz.height - BARRA), cinza);
+    let e = a().escala;
     if a().palavra.is_empty() {
         aviso(&tr("Digite uma palavra e aperte Enter"));
     } else {
-        match &a().conteudo[a().aba] {
-            None => aviso(&tr("Procurando…")),
-            Some(Err(())) => aviso(&tr("Sem conexão com a internet")),
-            Some(Ok(None)) => aviso(&tr("Nenhuma entrada encontrada")),
-            Some(Ok(Some(blocos))) => {
-                for (estilo, t) in blocos.clone() {
+        match visivel() {
+            Err(t) => aviso(&t),
+            Ok(blocos) => {
+                for (estilo, t) in blocos {
                     let (f, cor, antes, depois, recuo) = match estilo {
-                        Estilo::Titulo => (formato(32.0, DWRITE_FONT_WEIGHT_BOLD, false, serif), tinta, 0.0, 8.0, 0.0),
-                        Estilo::Secao => (formato(12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, &family()), cinza, 14.0, 6.0, 0.0),
-                        Estilo::Classe => (formato(15.0, DWRITE_FONT_WEIGHT_NORMAL, true, serif), cinza, 8.0, 6.0, 0.0),
-                        Estilo::Definicao => (formato(16.0, DWRITE_FONT_WEIGHT_NORMAL, false, serif), tinta, 2.0, 4.0, 10.0),
-                        Estilo::Exemplo => (formato(14.0, DWRITE_FONT_WEIGHT_NORMAL, true, serif), cinza, 0.0, 4.0, 32.0),
-                        Estilo::Corpo => (formato(16.0, DWRITE_FONT_WEIGHT_NORMAL, false, serif), tinta, 4.0, 8.0, 0.0),
+                        Estilo::Titulo => (formato(32.0 * e, DWRITE_FONT_WEIGHT_BOLD, false, serif), tinta, 0.0, 8.0, 0.0),
+                        Estilo::Secao => (formato(12.0 * e, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, &family()), cinza, 14.0, 6.0, 0.0),
+                        Estilo::Classe => (formato(15.0 * e, DWRITE_FONT_WEIGHT_NORMAL, true, serif), cinza, 8.0, 6.0, 0.0),
+                        Estilo::Definicao => (formato(16.0 * e, DWRITE_FONT_WEIGHT_NORMAL, false, serif), tinta, 2.0, 4.0, 10.0),
+                        Estilo::Exemplo => (formato(14.0 * e, DWRITE_FONT_WEIGHT_NORMAL, true, serif), cinza, 0.0, 4.0, 32.0),
+                        Estilo::Corpo => (formato(16.0 * e, DWRITE_FONT_WEIGHT_NORMAL, false, serif), tinta, 4.0, 8.0, 0.0),
                     };
                     y += antes;
                     if estilo == Estilo::Secao {
                         fill(rf(x, y - 4.0, x + larg, y - 3.5), fio, 0.0);
                     }
-                    y += paragrafo(&t, &f, x + recuo, y, larg - recuo, cor, sz.height) + depois;
+                    let clicavel = !matches!(estilo, Estilo::Secao | Estilo::Classe);
+                    y += paragrafo(&t, &f, x + recuo, y, larg - recuo, cor, sz.height, clicavel) + depois;
                 }
-                let fonte = if a().aba == ABA_DIC { "Wiktionary, CC BY-SA 4.0" } else { "Wikipedia, CC BY-SA 4.0" };
+                let fonte = match a().aba {
+                    TODAS => "Wiktionary & Wikipedia, CC BY-SA 4.0 · Datamuse",
+                    x if x == DIC + 1 => "Wiktionary, CC BY-SA 4.0",
+                    x if x == TES + 1 => "Datamuse",
+                    _ => "Wikipedia, CC BY-SA 4.0",
+                };
                 y += 16.0;
-                y += paragrafo(fonte, &formato(11.0, DWRITE_FONT_WEIGHT_NORMAL, false, &family()), x, y, larg, cinza, sz.height);
+                y += paragrafo(fonte, &formato(11.0, DWRITE_FONT_WEIGHT_NORMAL, false, &family()), x, y, larg, cinza, sz.height, false);
             }
         }
     }
-    a().altura = y + a().scroll - BARRA + 16.0;
+    a().altura = y + a().scroll - BARRA - FAIXA + 16.0;
     pop_clip();
 
     // barra lateral: sugestões enquanto digita; senão as recentes
@@ -320,20 +419,29 @@ fn paint() {
         a().hits.push((alvo, r));
         bar_button(r);
     }
+    // o tamanho do texto
+    for (i, (ic, d, on)) in [("\u{E8E7}", -1i8, a().escala > 0.81), ("\u{E8E8}", 1, a().escala < 1.59)].into_iter().enumerate() {
+        let r = rf(x0 + 82.0 + i as f32 * 36.0, 10.0, x0 + 114.0 + i as f32 * 36.0, 42.0);
+        glass_button(r, dark, false);
+        text(ic, &icones, r, if on { tinta } else { rgb(150, 150, 150, 0.5) });
+        a().hits.push((Alvo::Texto(d), r));
+        bar_button(r);
+    }
+    // as fontes
     let centro_b = fmt_wa(12.5, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
-    let abas = [tr("Dicionário"), "Wikipedia".to_string()];
-    let mut ax = x0 + 80.0;
+    let abas = [tr("Todos"), tr("Dicionário"), tr("Sinônimos"), "Wikipedia".to_string()];
+    let mut ax = x0 + 4.0;
     for (i, nome) in abas.iter().enumerate() {
         let larg = text_w(&centro_b, nome) + 24.0;
-        let r = rf(ax, 13.0, ax + larg, 39.0);
+        let r = rf(ax, BARRA + 4.0, ax + larg, BARRA + 28.0);
         if a().aba == i {
-            fill(r, if dark { rgb(255, 255, 255, 0.14) } else { rgb(0, 0, 0, 0.08) }, 13.0);
+            fill(r, if dark { rgb(255, 255, 255, 0.14) } else { rgb(0, 0, 0, 0.08) }, 12.0);
         }
         text(nome, &centro_b, r, tinta);
         a().hits.push((Alvo::Aba(i), r));
-        bar_button(r);
         ax += larg + 4.0;
     }
+    fill(rf(LADO, BARRA + FAIXA - 0.5, sz.width, BARRA + FAIXA), fio, 0.0);
     let cr = campo_rect();
     glass_field(cr, dark);
     icon_search(pt(cr.left + 17.0, (cr.top + cr.bottom) / 2.0), cinza, 0.9);
@@ -347,10 +455,16 @@ fn paint() {
 }
 
 fn copiar_tudo() {
-    if let Some(Ok(Some(b))) = &a().conteudo[a().aba] {
+    if let Ok(b) = visivel() {
         let t: Vec<&str> = b.iter().map(|(_, t)| t.as_str()).collect();
         clipboard_set_text(wnd(), &t.join("\r\n"));
     }
+}
+
+fn aumentar(d: i8) {
+    a().escala = (a().escala + d as f32 * 0.15).clamp(0.8, 1.6);
+    salvar();
+    invalidate();
 }
 
 extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
@@ -399,9 +513,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_RESPOSTA => {
-                let (aba, pedido, r) = *Box::from_raw(l.0 as *mut Resposta);
+                let (fonte, pedido, r) = *Box::from_raw(l.0 as *mut Resposta);
                 if pedido == PEDIDO.load(Ordering::SeqCst) {
-                    a().conteudo[aba] = Some(r);
+                    a().conteudo[fonte] = Some(r);
                     invalidate();
                 }
                 return LRESULT(0);
@@ -415,10 +529,22 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_MOUSEWHEEL => {
-                let mx = (a().altura - (size().height - BARRA)).max(0.0);
+                let mx = (a().altura - (size().height - BARRA - FAIXA)).max(0.0);
                 a().scroll = (a().scroll - wheel_delta(w_) / 120.0 * 60.0).clamp(0.0, mx);
                 invalidate();
                 return LRESULT(0);
+            }
+            WM_MOUSEMOVE => {
+                let s_ = sc();
+                a().sobre_palavra = palavra_no_ponto(get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_).is_some();
+            }
+            WM_SETCURSOR => {
+                if a().sobre_palavra && (l.0 & 0xFFFF) as u32 == HTCLIENT {
+                    if let Ok(c) = LoadCursorW(None, IDC_HAND) {
+                        SetCursor(c);
+                        return LRESULT(1);
+                    }
+                }
             }
             WM_LBUTTONDOWN => {
                 let s_ = sc();
@@ -442,7 +568,12 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                             procurar(p);
                         }
                     }
-                    None => {}
+                    Some(Alvo::Texto(d)) => aumentar(d),
+                    None => {
+                        if let Some(p) = palavra_no_ponto(x, y) {
+                            procurar(&p);
+                        }
+                    }
                 }
                 invalidate();
                 return LRESULT(0);
@@ -452,6 +583,10 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 let k = w_.0 as u16;
                 if ctrl && (k == 'F' as u16 || k == 'L' as u16) {
                     abrir_campo();
+                } else if ctrl && (k == VK_OEM_PLUS.0 || k == VK_ADD.0) {
+                    aumentar(1);
+                } else if ctrl && (k == VK_OEM_MINUS.0 || k == VK_SUBTRACT.0) {
+                    aumentar(-1);
                 } else if ctrl && k == 'C' as u16 {
                     copiar_tudo();
                 } else if ctrl && k == 'W' as u16 {
@@ -478,8 +613,14 @@ fn main() {
     if !app2d::init() {
         std::process::exit(1);
     }
-    *A.get() = Some(App::default());
-    a().recentes = read_lines(&data_path("dicionario.txt")).into_iter().filter(|l| !l.trim().is_empty()).take(50).collect();
+    *A.get() = Some(App { escala: 1.0, ..Default::default() });
+    for l in read_lines(&data_path("dicionario.txt")) {
+        if let Some(v) = l.strip_prefix("#tam=") {
+            a().escala = v.parse().unwrap_or(1.0f32).clamp(0.8, 1.6);
+        } else if !l.trim().is_empty() && a().recentes.len() < 50 {
+            a().recentes.push(l);
+        }
+    }
     if modo_foto() {
         a().recentes.clear();
     }
@@ -494,6 +635,6 @@ fn main() {
             }
         }
     }
-    foto_aguardar(|| !a().palavra.is_empty() && a().conteudo[a().aba].is_none());
+    foto_aguardar(|| !a().palavra.is_empty() && fontes_da_aba(a().aba).any(|f| a().conteudo[f].is_none()));
     std::process::exit(run());
 }

@@ -1,4 +1,5 @@
-//! As respostas do Wiktionary e da Wikipedia viram blocos de texto. Sem Windows aqui: só o parse.
+//! As respostas do Wiktionary, do Datamuse (sinônimos) e da Wikipedia viram blocos de texto. Sem Windows aqui: só o
+//! parse.
 
 use serde_json::Value;
 
@@ -159,9 +160,59 @@ pub fn resumo(json: &str) -> Option<Vec<Bloco>> {
     Some(out)
 }
 
+/// as respostas do Datamuse (rel_syn e rel_ant): só existe para palavras em inglês
+pub fn sinonimos(syn: &str, ant: &str, palavra: &str, rotulo_syn: &str, rotulo_ant: &str) -> Option<Vec<Bloco>> {
+    let lista = |j: &str| -> Vec<String> {
+        let v: Value = serde_json::from_str(j).unwrap_or(Value::Null);
+        v.as_array().into_iter().flatten().filter_map(|x| x["word"].as_str().map(str::to_string)).collect()
+    };
+    let mut b = vec![(Estilo::Titulo, palavra.to_string())];
+    for (rotulo, v) in [(rotulo_syn, lista(syn)), (rotulo_ant, lista(ant))] {
+        if !v.is_empty() {
+            b.push((Estilo::Secao, rotulo.to_string()));
+            b.push((Estilo::Corpo, v.join(", ")));
+        }
+    }
+    (b.len() > 1).then_some(b)
+}
+
+/// a palavra (com hífen e apóstrofo) que passa pela posição `pos` de um texto em UTF-16
+pub fn palavra_em(t: &[u16], pos: usize) -> Option<String> {
+    let cs: Vec<(usize, char)> = char::decode_utf16(t.iter().copied())
+        .map(|c| c.unwrap_or(' '))
+        .scan(0, |i, c| {
+            let aqui = *i;
+            *i += c.len_utf16();
+            Some((aqui, c))
+        })
+        .collect();
+    let k = cs.iter().rposition(|&(i, _)| i <= pos)?;
+    let de_palavra = |c: char| c.is_alphabetic() || "-'’".contains(c);
+    if !de_palavra(cs[k].1) {
+        return None;
+    }
+    let de = cs[..k].iter().rposition(|&(_, c)| !de_palavra(c)).map_or(0, |i| i + 1);
+    let ate = cs[k..].iter().position(|&(_, c)| !de_palavra(c)).map_or(cs.len(), |i| i + k);
+    let p: String = cs[de..ate].iter().map(|&(_, c)| c).collect();
+    let p = p.trim_matches(|c: char| !c.is_alphabetic()).to_string();
+    (!p.is_empty()).then_some(p)
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn sinonimos_e_palavra_clicada() {
+        let b = sinonimos(r#"[{"word":"glad"},{"word":"felicitous"}]"#, "[]", "happy", "S", "A").unwrap();
+        assert_eq!(b[2], (Estilo::Corpo, "glad, felicitous".to_string()));
+        assert!(sinonimos("[]", "oops", "x", "S", "A").is_none());
+        let t: Vec<u16> = "😀 a well-known fact.".encode_utf16().collect();
+        assert_eq!(palavra_em(&t, 7).as_deref(), Some("well-known"));
+        assert_eq!(palavra_em(&t, 19).as_deref(), Some("fact"));
+        assert_eq!(palavra_em(&t, 4), None);
+        assert_eq!(palavra_em(&t, 0), None);
+    }
 
     #[test]
     fn html_vira_texto() {
