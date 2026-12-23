@@ -1,3 +1,14 @@
+// textos que ainda caíam no inglês (estavam no idioma_en.inc e faltavam aqui)
+{ L"Ampliação com a curva do Mac", L"Mac 風格的放大曲線" },
+{ L"Cache de miniaturas", L"縮圖快取" },
+{ L"Com Só a tecla Windows, apertar a tecla Windows abre o Spotlight no lugar do Launchpad.", L"選擇「僅 Windows 鍵」時，按下 Windows 鍵會打開 Spotlight 而非 Launchpad。" },
+{ L"Desfoque mais suave e ajuste de saturação e brilho nos modos Claro e Escuro. Desligado, usa o Liquid Glass padrão.", L"更柔和的霧面模糊，並調整淺色與深色模式的飽和度和亮度。關閉時使用標準的 Liquid Glass。" },
+{ L"O app que pede atenção pula 60 segundos e depois 3 segundos a cada minuto, até você abri-lo.", L"需要注意的 App 會跳動 60 秒，之後每分鐘跳動 3 秒，直到你打開它為止。" },
+{ L"Pular como no Mac", L"像 Mac 一樣跳動" },
+{ L"Só a tecla Windows", L"僅 Windows 鍵" },
+{ L"Usa o alcance e a curva da ampliação do Dock do macOS 27.", L"使用 macOS 27 Dock 放大效果的範圍與曲線。" },
+{ L"Vidro fosco", L"霧面玻璃" },
+
 // Chinês tradicional (繁體中文, zh-TW): gerado a partir dos dicionários zh (simplificado)
 // com conversão OpenCC s2twp e terminologia de Taiwan/macOS; revisão manual por cima disto.
 { L"” já existe. Deseja substituí-lo?", L"」已存在。要替換它嗎?" },

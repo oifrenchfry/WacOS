@@ -216,7 +216,7 @@
 { L"Abrir este Ajustes no lugar das Configurações do Windows", L"Windowsの設定の代わりにこのシステム設定を開く" },
 { L"Os links para as Configurações do Windows (de apps, do Spotlight, do menu da área de trabalho) abrem a página equivalente daqui. O que só o Windows muda continua abrindo nele pelo botão \"Abrir no Windows…\".", L"Windowsの設定へのリンク(アプリ、Spotlight、デスクトップのメニューから)は、ここの対応するページを開きます。Windowsでしか変更できない項目は、引き続き「Windowsで開く…」ボタンからWindowsで開きます。" },
 { L"Configurações do Windows", L"Windowsの設定" },
-{ L"Conta Apple", L"Apple Account" },
+{ L"Conta Apple", L"Appleアカウント" },
 { L"Dispositivos", L"デバイス" },
 { L"Este PC", L"このPC" },
 { L"Mídia e Compras", L"メディアと購入" },
