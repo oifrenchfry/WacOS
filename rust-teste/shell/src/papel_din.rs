@@ -756,10 +756,16 @@ unsafe extern "system" fn tique_timer(_: HWND, _: u32, _: usize, _: u32) {
     tique();
 }
 /// o que o papel deve fazer agora
-fn desejado(c: &Config, falhou: bool, coberta: bool) -> Estado {
+fn desejado(c: &Config, falhou: bool, coberta: bool, tipo: Option<Tipo>) -> Estado {
     if falhou || c.pausado || (c.pausar_economia && crate::leve::economia()) {
         Estado::Dormindo
-    } else if (c.pausar_cobertura && (crate::jogo::vidro_pausado() || (coberta && !crate::revelar::active()))) || crate::leve::tela_apagada() {
+    } else if crate::leve::tela_apagada()
+        || (c.pausar_cobertura
+            && (crate::jogo::vidro_pausado()
+                || (!crate::revelar::active() && coberta && (tipo != Some(Tipo::Web) || parado().is_some()))))
+    {
+        // Antes de ocultar uma página por cobertura, deixe o motor produzir o
+        // primeiro quadro parado se o papel não veio com uma prévia.
         Estado::Pausado
     } else {
         Estado::Tocando
@@ -824,7 +830,7 @@ pub fn tique() {
     }
     // uma conferência só por tique: serve para pausar e para não desenhar nos monitores cobertos
     let cob = if c.pausar_cobertura && !c.pausado && !st.falhou { cobertas() } else { Vec::new() };
-    let d = desejado(&c, st.falhou, !cob.is_empty() && cob.iter().all(|&x| x));
+    let d = desejado(&c, st.falhou, !cob.is_empty() && cob.iter().all(|&x| x), tipo);
     if st.ultimo_desejado != Some(d) {
         log!("papel dinâmico: {}", match d {
             Estado::Tocando => "tocar",
@@ -866,7 +872,9 @@ pub fn tique() {
         }
     }
     if d == Estado::Tocando && st.filho.is_some() {
-        let mascara = if !crate::revelar::active() { cob.iter().take(32).enumerate().fold(0usize, |m, (i, &c)| m | (c as usize) << i) } else { 0 };
+        // uma página ainda sem quadro parado não é escondida: é dela que o motor tira a foto
+        let esconder = !crate::revelar::active() && (tipo != Some(Tipo::Web) || parado().is_some());
+        let mascara = if esconder { cob.iter().take(32).enumerate().fold(0usize, |m, (i, &c)| m | (c as usize) << i) } else { 0 };
         let h = janela_motor();
         if !h.0.is_null() {
             unsafe {
@@ -1184,6 +1192,10 @@ pub fn teste(caminho: &str, saida: &str) -> i32 {
     let pausa_cpu = (cpu3 - cpu2) as f64 / 10_000.0 / 1.5;
     anota!("3. coberta: o controle mandou {:?}; em 1,5 s a captura recebeu {} quadros; CPU do motor {pausa_cpu:.1} ms/s", ctrl().enviado, c3 - c2);
     ok &= ctrl().enviado == Estado::Pausado && c3 - c2 <= 1;
+    if tipo == Tipo::Web {
+        anota!("   página pausada: mostrando {}; quadro parado {:?}", mostrando(), parado());
+        ok &= !mostrando() && parado().is_some();
+    }
     unsafe {
         let _ = DestroyWindow(cobre);
     }
@@ -1193,7 +1205,7 @@ pub fn teste(caminho: &str, saida: &str) -> i32 {
     bomba(1000);
     let c5 = capturas.load(Ordering::Relaxed);
     anota!("4. descoberta: {:?}; a captura voltou a receber {} quadros/s", ctrl().enviado, c5 - c4);
-    ok &= ctrl().enviado == Estado::Tocando && c5 - c4 >= 5;
+    ok &= ctrl().enviado == Estado::Tocando && mostrando() && c5 - c4 >= 5;
     drop(sessao);
     // 5. "Pausar" no Ajustes: o motor sai
     let mut c = base.clone();

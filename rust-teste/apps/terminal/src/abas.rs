@@ -3,6 +3,7 @@
 //! ao mudar de aba, ou enquanto a saída de um shell de trás é lida.
 
 use super::*;
+use std::sync::mpsc::SyncSender;
 
 pub const ABA_H: f32 = 28.0;
 /// largura do botão + à direita das abas
@@ -24,8 +25,9 @@ pub struct Aba {
     shell_name: String,
     run: String,
     pc: HPCON,
-    in_write: HANDLE,
-    proc_: HANDLE,
+    input: Option<SyncSender<PendingInput>>,
+    output: Option<OutputPump>,
+    proc_: Option<std::sync::Arc<ChildHandle>>,
     high: u16,
 }
 
@@ -69,7 +71,8 @@ fn troca(i: usize) {
     std::mem::swap(&mut app.shell_name, &mut t.shell_name);
     std::mem::swap(&mut app.run, &mut t.run);
     std::mem::swap(&mut app.pc, &mut t.pc);
-    std::mem::swap(&mut app.in_write, &mut t.in_write);
+    std::mem::swap(&mut app.input, &mut t.input);
+    std::mem::swap(&mut app.output, &mut t.output);
     std::mem::swap(&mut app.proc_, &mut t.proc_);
     std::mem::swap(&mut app.high, &mut t.high);
 }
@@ -144,27 +147,54 @@ pub fn exemplo() {
 
 /// fecha o pseudoconsole e o processo de uma aba já fora da lista
 fn encerrar(t: Aba) {
-    fecha_shell(t.pc, t.proc_, t.in_write);
+    fecha_shell(t.id, t.pc, t.input, t.output, t.proc_);
 }
-fn fecha_shell(pc_: HPCON, proc_: HANDLE, in_write: HANDLE) {
+fn fecha_shell(id: u32, pc_: HPCON, input: Option<SyncSender<PendingInput>>, output: Option<OutputPump>, proc_: Option<std::sync::Arc<ChildHandle>>) {
+    // largar os canais encerra as threads de escrita e de leitura
+    drop(input);
+    drop(output);
     unsafe {
+        let _ = KillTimer(a().hwnd, OUTPUT_TIMER + id as usize);
+        if let Some(c) = proc_ {
+            let _ = TerminateProcess(HANDLE(c.0 as *mut c_void), 0);
+        }
         if !pc_.is_invalid() {
-            ClosePseudoConsole(pc_);
-        }
-        if !proc_.is_invalid() {
-            let _ = TerminateProcess(proc_, 0);
-            let _ = CloseHandle(proc_);
-        }
-        if !in_write.is_invalid() {
-            let _ = CloseHandle(in_write);
+            let pc = pc_.0;
+            // fechar o pseudoconsole pode esperar pelo canal de saída
+            let _ = std::thread::Builder::new().spawn(move || ClosePseudoConsole(HPCON(pc)));
         }
     }
 }
 /// ao destruir a janela: todos os shells
 pub fn encerrar_todas() {
-    fecha_shell(std::mem::take(&mut a().pc), std::mem::take(&mut a().proc_), std::mem::take(&mut a().in_write));
+    let id = a().abas.get(a().atual).map_or(0, |t| t.id);
+    fecha_shell(id, std::mem::take(&mut a().pc), a().input.take(), a().output.take(), a().proc_.take());
     for t in std::mem::take(&mut a().abas) {
         encerrar(t);
+    }
+}
+
+/// os shells de uma aba, ou de todas (None)
+pub fn shells(aba: Option<usize>) -> Vec<std::sync::Arc<ChildHandle>> {
+    let app = a();
+    match aba {
+        Some(i) if i != app.atual => app.abas.get(i).and_then(|t| t.proc_.clone()).into_iter().collect(),
+        Some(_) => app.proc_.clone().into_iter().collect(),
+        // o lugar da aba da frente em `abas` está vazio: o dela é o do App
+        None => app.proc_.iter().chain(app.abas.iter().filter_map(|t| t.proc_.as_ref())).cloned().collect(),
+    }
+}
+
+/// fecha a aba `i` a pedido: com outro programa rodando nela, pergunta antes (com uma só, quem pergunta é a janela)
+pub fn fechar_pedindo(i: usize) {
+    let Some(id) = a().abas.get(i).map(|t| t.id) else { return };
+    let pergunta = ("Deseja encerrar os processos em execução nesta aba?", "Fechar esta aba encerrará os processos em execução:");
+    if a().abas.len() > 1 && !confirma_encerrar(&shells(Some(i)), pergunta) {
+        return;
+    }
+    // a lista pode ter mudado enquanto a pergunta estava na tela
+    if let Some(i) = a().abas.iter().position(|t| t.id == id) {
+        fechar(i);
     }
 }
 
@@ -205,17 +235,68 @@ pub fn terminou(h: HWND, id: u32) {
     }
 }
 
-/// saída de um shell, da aba da frente ou de uma de trás
-pub fn saida(id: u32, dados: &[u8]) {
-    let Some(i) = a().abas.iter().position(|t| t.id == id) else { return };
+/// saída de um shell, da aba da frente ou de uma de trás: uma fatia por vez, para a janela continuar respondendo
+pub fn saida(h: HWND, id: u32, do_timer: bool) {
+    let Some(i) = a().abas.iter().position(|t| t.id == id) else {
+        unsafe {
+            let _ = KillTimer(h, OUTPUT_TIMER + id as usize);
+        }
+        return;
+    };
     let atual = a().atual;
     if i != atual {
         troca(atual);
         troca(i);
     }
     let antes = a().scr.cwd.clone();
+    let leu = bombear(h, id, do_timer);
+    let mudou = a().scr.cwd != antes;
+    if i != atual {
+        troca(i);
+        troca(atual);
+    } else if mudou {
+        set_title();
+    }
+    if leu {
+        invalidate();
+    }
+}
+
+/// lê o que couber nesta vez da aba que está nos campos do App; false = não havia nada para este aviso
+fn bombear(h: HWND, id: u32, do_timer: bool) -> bool {
+    let timer = OUTPUT_TIMER + id as usize;
+    let Some(mut pump) = a().output.take() else { return false };
+    if pump.timed != do_timer {
+        a().output = Some(pump);
+        return false;
+    }
+    if !pump.timed && pump.offset == pump.chunk.len() {
+        // Earlier UI turns may already have consumed this notification's data.
+        let Ok(next) = pump.rx.try_recv() else {
+            a().output = Some(pump);
+            return false;
+        };
+        pump.chunk = next;
+        pump.offset = 0;
+    }
     let hb = a().scr.history.len();
-    feed(dados);
+    let start = std::time::Instant::now();
+    let more = pump.drain(feed, || start.elapsed() >= std::time::Duration::from_millis(3));
+    if more && !pump.timed {
+        // WM_TIMER yields to keyboard and paint even when the pipe is saturated.
+        pump.timed = unsafe { SetTimer(h, timer, 10, None) } != 0;
+        if !pump.timed {
+            // Each subsequent chunk has its own wakeup. Finish just this one.
+            feed(&pump.chunk[pump.offset..]);
+            pump.offset = pump.chunk.len();
+        }
+    } else if !more && pump.timed {
+        unsafe {
+            let _ = KillTimer(h, timer);
+        }
+        pump.timed = false;
+    }
+    a().output = Some(pump);
     if !a().reply.is_empty() {
         let r = std::mem::take(&mut a().reply);
         send(r.as_bytes());
@@ -228,13 +309,7 @@ pub fn saida(id: u32, dados: &[u8]) {
         // o painel de cima também não anda com a saída nova
         a().view_cima = hist_count().min(a().view_cima + (a().scr.history.len() as i32 - hb as i32));
     }
-    let mudou = a().scr.cwd != antes;
-    if i != atual {
-        troca(i);
-        troca(atual);
-    } else if mudou {
-        set_title();
-    }
+    true
 }
 
 /// o que está em (x, y), em pontos

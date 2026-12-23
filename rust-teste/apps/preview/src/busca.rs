@@ -40,7 +40,7 @@ pub struct Estado {
 /// há texto para selecionar: não marcando, e a imagem como foi aberta ou já girada de vez, sem animar
 fn pode() -> bool {
     let a = a();
-    !a.pages.is_empty() && !a.markup && (a.pdf || (a.rot == 0 && GIF.lock().unwrap().is_none()))
+    !a.pages.is_empty() && !a.markup && (a.pdf || (a.rot == 0 && GIF.get().is_none()))
 }
 fn palavras(i: usize) -> &'static [Palavra] {
     a().pages.get(i).and_then(|p| p.palavras.as_deref()).unwrap_or(&[])
