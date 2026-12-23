@@ -224,6 +224,10 @@ pub fn copiar() -> bool {
     }
     true
 }
+/// há texto selecionado
+pub fn selecionado() -> bool {
+    a().texto.sel.is_some()
+}
 pub fn menu(x: i32, y: i32) {
     if !pode() || a().texto.sel.is_none() {
         return;

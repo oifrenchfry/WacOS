@@ -2152,7 +2152,12 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     let miniatura = (a().pdf && x < side_w() && y > TOOLH).then(|| a().thumb_hits.iter().find(|t| y >= t.1.top && y < t.1.bottom).map(|t| t.0)).flatten();
                     match miniatura {
                         Some(i) => edicao::menu_pagina(i as usize, get_x_lparam(l), get_y_lparam(l)),
-                        None => busca::menu(get_x_lparam(l), get_y_lparam(l)),
+                        // sem seleção de texto, o clique direito na página tem os mesmos comandos da miniatura (sem a
+                        // barra lateral, é por aqui que se gira, move e apaga)
+                        None => match page_at(x, y).filter(|_| a().pdf && !a().markup && !busca::selecionado() && y > a().tb) {
+                            Some((pg, _)) => edicao::menu_pagina(pg as usize, get_x_lparam(l), get_y_lparam(l)),
+                            None => busca::menu(get_x_lparam(l), get_y_lparam(l)),
+                        },
                     }
                 }
             }
