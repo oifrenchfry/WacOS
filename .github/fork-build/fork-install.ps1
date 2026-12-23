@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\WacOS'
 $backup = "$dest-before-fork"
 function Copy-Tree($from, $to) {
-    robocopy $from $to /E /R:2 /W:1 /XF *.log /NFL /NDL /NJH /NJS /NP | Out-Null
+    robocopy $from $to /E /R:2 /W:1 /XF *.log *.em-uso-* /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Could not copy $from to $to. Nothing was installed." }
 }
 try {
