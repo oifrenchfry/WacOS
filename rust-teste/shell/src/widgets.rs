@@ -2824,33 +2824,31 @@ fn reposition_all() {
     }
 }
 
-unsafe fn foreground_bounds() -> Option<RECT> {
-    let window = GetForegroundWindow();
-    let mut bounds = RECT::default();
-    (!window.0.is_null() && !mesa::is_desk_class(&class_of(window)) && IsWindowVisible(window).as_bool()
-        && !IsIconic(window).as_bool() && GetWindowRect(window, &mut bounds).is_ok()).then_some(bounds)
+/// nada do widget aparece: as janelas na frente, juntas, tapam o retângulo dele
+unsafe fn covered(window: HWND, frente: HRGN) -> bool {
+    let mut r = RECT::default();
+    if GetWindowRect(window, &mut r).is_err() {
+        return false;
+    }
+    let resto = CreateRectRgn(r.left, r.top, r.right, r.bottom);
+    let tapado = CombineRgn(resto, resto, frente, RGN_DIFF) == NULLREGION;
+    let _ = DeleteObject(resto);
+    tapado
 }
 
-unsafe fn covered(window: HWND, foreground: Option<RECT>) -> bool {
-    let mut bounds = RECT::default();
-    foreground.is_some_and(|r| {
-        GetWindowRect(window, &mut bounds).is_ok()
-            && r.left <= bounds.left && r.top <= bounds.top && r.right >= bounds.right && r.bottom >= bounds.bottom
-    })
-}
-
-unsafe fn sync_weather_animation(st: &mut S, foreground: Option<RECT>) {
+unsafe fn sync_weather_animation(st: &mut S, frente: HRGN) {
     if st.timer.0.is_null() {
         return;
     }
-    let sky = if st.windows_reduce_motion || anim::reduce_motion() {
+    let sky = if st.windows_reduce_motion || anim::reduce_motion() || crate::leve::ninguem_vendo() {
         None
     } else {
         WX.lock().unwrap().as_ref().filter(|w| w.ok).map(|w| (Sky::from_code(w.code), w.day)).filter(|(sky, day)| sky.moves(*day))
     };
     let visible = sky.and_then(|(sky, _)| {
-        let i = st.w.iter().position(|w| w.kind == Kind::Weather && w.on && IsWindowVisible(w.wnd).as_bool() && !covered(w.wnd, foreground))?;
-        Some((i, sky.frame_ms()))
+        let i = st.w.iter().position(|w| w.kind == Kind::Weather && w.on && IsWindowVisible(w.wnd).as_bool() && !covered(w.wnd, frente))?;
+        // na bateria ou com a Economia de Energia: metade dos quadros (issue #490)
+        Some((i, sky.frame_ms() * if crate::leve::economia() { 2 } else { 1 }))
     });
     match (st.weather_animation, visible) {
         (None, Some((i, ms))) => {
@@ -2873,6 +2871,12 @@ unsafe fn sync_weather_animation(st: &mut S, foreground: Option<RECT>) {
     }
 }
 
+unsafe fn sync_weather_now(st: &mut S) {
+    let frente = crate::papel_din::janelas_na_frente();
+    sync_weather_animation(st, frente);
+    let _ = DeleteObject(frente);
+}
+
 unsafe extern "system" fn timer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let st = s();
     match m {
@@ -2892,7 +2896,7 @@ unsafe extern "system" fn timer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             LRESULT(0)
         }
         WM_WX_READY => {
-            sync_weather_animation(st, foreground_bounds());
+            sync_weather_now(st);
             for i in 0..st.w.len() {
                 if st.w[i].kind == Kind::Weather || st.w[i].kind == Kind::Sun {
                     paint(i);
@@ -2914,6 +2918,10 @@ unsafe extern "system" fn timer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
         WM_TIMER if wp.0 == 1 => {
             let t = GetLocalTime();
             SetTimer(h, 1, 1000 - t.wMilliseconds as u32 + 5, None); // na virada do segundo
+            if crate::leve::ninguem_vendo() {
+                sync_weather_now(st);
+                return LRESULT(0);
+            }
             let dark = ui::dark();
             let all = dark != st.dark || t.wMinute as i32 != st.last_minute;
             st.dark = dark;
@@ -2927,9 +2935,9 @@ unsafe extern "system" fn timer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             }
             // ordem das janelas: todo segundo, só pelo primeiro widget ligado (barato: para no primeiro achado)
             let below = (0..st.w.len()).find(|&i| st.w[i].on).is_some_and(below_desktop);
-            // a janela da frente cobre o widget inteiro (app maximizado ou em tela cheia): os ponteiros não são vistos,
+            // as janelas na frente tapam o widget inteiro: os ponteiros não são vistos,
             // então não pinta a cada segundo; descoberto, o próximo tique pinta tudo
-            let frente = foreground_bounds();
+            let frente = crate::papel_din::janelas_na_frente();
             sync_weather_animation(st, frente);
             // Notas e Lembretes: o app gravou (troca o arquivo por um .tmp, a pasta muda de hora): pinta já
             let (mut mud_n, mut mud_l) = (false, false);
@@ -2961,6 +2969,7 @@ unsafe extern "system" fn timer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                     }
                 }
             }
+            let _ = DeleteObject(frente);
             LRESULT(0)
         }
         WM_TIMER if wp.0 == 2 => {
@@ -2979,7 +2988,7 @@ unsafe extern "system" fn timer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_SETTINGCHANGE => {
             st.windows_reduce_motion = weather_sky::windows_reduces_motion();
-            sync_weather_animation(st, foreground_bounds());
+            sync_weather_now(st);
             if wp.0 as u32 == SPI_SETWORKAREA.0 {
                 reposition_all();
             }
@@ -3035,7 +3044,7 @@ pub fn settings_changed() {
             show(i, want);
         }
     }
-    unsafe { sync_weather_animation(st, foreground_bounds()) };
+    unsafe { sync_weather_now(st) };
 }
 /// widget.<id>.on quando a pessoa nunca escolheu: os do Mac ligados; os novos (relógio digital, Lua, Notas,
 /// Lembretes, Tocando Agora) desligados
