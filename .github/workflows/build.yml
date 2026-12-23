@@ -9,6 +9,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-2022
@@ -34,3 +37,8 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           cargo build --release --target i686-pc-windows-msvc -p wacos-gancho
           if ($LASTEXITCODE) { exit 1 }
+
+      # the unit tests of the security-related crates; informative for now, it does not fail the run
+      - name: Tests
+        continue-on-error: true
+        run: cargo test --no-fail-fast -p wacos-safari -p wacos-arquivador -p wacos-shell -p wacos-ajustes

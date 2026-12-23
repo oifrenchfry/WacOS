@@ -2914,6 +2914,12 @@ unsafe extern "system" fn msg_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LR
             0x4952_4953 | 0x5452_4953 | 0x4152_4953 | 0x4C49_5242 => {
                 // 'SIRI'/'SIRT' pergunta, 'SIRA' abre o campo, 'BRIL' mostra o brilho n na Ilha
                 let Some(t) = copydata_text(cd, 16384) else { return LRESULT(0) };
+                // uma pergunta para a IA só dos apps do WacOS (quem manda escolhe o wParam: isto barra o acaso, não um
+                // programa feito para enganar; o que protege o PC é a janela de confirmação do modo agente)
+                if matches!(cd.dwData, 0x4952_4953 | 0x5452_4953) && !remetente_wacos(w_) {
+                    log!("SIRI: recusado (quem mandou não é um app do WacOS)");
+                    return LRESULT(0);
+                }
                 match cd.dwData {
                     0x4C49_5242 => ilha::brilho(t.trim().parse().unwrap_or(0)),
                     0x4152_4953 => post(WM_APP + 79, 0, 0),
@@ -2942,7 +2948,12 @@ unsafe extern "system" fn msg_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LR
                 return LRESULT(ok as isize);
             }
             0x4149_4C49 => {
-                // 'ILIA': uma frase para a IA da Ilha como se tivesse sido falada (scripts e testes sem microfone)
+                // 'ILIA': uma frase para a IA da Ilha como se tivesse sido falada (scripts e testes sem microfone); como o
+                // 'SIRI', só de um app do WacOS
+                if !remetente_wacos(w_) {
+                    log!("ILIA: recusado (quem mandou não é um app do WacOS)");
+                    return LRESULT(0);
+                }
                 let Some(t) = copydata_text(cd, 16384) else { return LRESULT(0) };
                 ilha::assistente_texto(&t);
                 return LRESULT(1);
@@ -3368,28 +3379,13 @@ unsafe extern "system" fn msg_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LR
     }
     DefWindowProcW(h, m, w_, l)
 }
-/// o processo roda com direitos de administrador (ficha elevada)?
-fn esta_elevado() -> bool {
-    use comum::windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
-    unsafe {
-        let mut tok = HANDLE::default();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).is_err() {
-            return false;
-        }
-        let mut e = TOKEN_ELEVATION::default();
-        let mut n = 0u32;
-        let ok = GetTokenInformation(tok, TokenElevation, Some(&mut e as *mut _ as *mut std::ffi::c_void), std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut n).is_ok();
-        let _ = CloseHandle(tok);
-        ok && e.TokenIsElevated != 0
-    }
-}
 /// executar_admin=1 (docs\executar-como-admin.ps1): o Windows abre o Shell sem administrador e, com ele, os jogos e apps
 /// elevados ficavam sem o Alt+Tab e os atalhos do WacOS (o Windows não entrega as teclas de uma janela elevada a um
 /// gancho comum). O Shell pede à tarefa "WacOS-Admin" (nível mais alto) para abrir uma cópia elevada e espera ela
 /// aparecer; sem a tarefa, sem a resposta em 20 s ou com --sem-admin, esta cópia segue como está.
 fn relancar_como_admin(args: &[String]) -> bool {
     use std::os::windows::process::CommandExt;
-    if args.iter().any(|a| a == "--sem-admin") || comum::ajustes::setting("executar_admin", "0") != "1" || esta_elevado() {
+    if args.iter().any(|a| a == "--sem-admin") || comum::ajustes::setting("executar_admin", "0") != "1" || crate::sem_admin::elevado() {
         return false;
     }
     let dir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
