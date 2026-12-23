@@ -447,7 +447,7 @@ fn go_mostrar(modo: u8, texto: &str, selecionar: bool) {
 }
 /// "Conectar ao Servidor" (Ctrl+K)
 pub fn servidor_open() {
-    go_mostrar(GO_SERVIDOR, "smb://", false);
+    go_mostrar(GO_SERVIDOR, "smb://", true); // escolhido: digitar um endereço troca o texto, como no Mac
 }
 /// o nome de uma pasta inteligente, ao salvar a busca ou ao renomear a `indice`
 pub fn nome_open(modo: u8, indice: usize, nome: &str) {

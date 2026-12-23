@@ -868,6 +868,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_RBUTTONUP => {
+                playlist_ui::fim_do_nome();
                 let s_ = sc();
                 playlist_ui::menu(h, get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_, to_screen(h, get_x_lparam(l), get_y_lparam(l)));
                 return LRESULT(0);
@@ -885,6 +886,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                playlist_ui::fim_do_nome();
                 let s_ = sc();
                 let (x, y) = (get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
                 let dbl = m == WM_LBUTTONDBLCLK;

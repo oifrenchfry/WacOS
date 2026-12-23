@@ -136,11 +136,20 @@ pub fn nova(files: &[String]) {
     abrir(j);
     renomear(j);
 }
+/// o nome de uma playlist está sendo digitado
+static DIGITANDO_NOME: Global<bool> = Global::new(false);
+/// clique fora do nome que se digita: vale o que está escrito (a caixa de busca fica como está)
+pub fn fim_do_nome() {
+    if *DIGITANDO_NOME.get() {
+        field_close();
+    }
+}
 pub fn renomear(j: usize) {
     let Some(nome) = a().playlists.get(j).map(|p| p.name.clone()) else { return };
     let r = linha(j);
     let x = if bar() > 0.0 { 55.0 } else { 43.0 };
     field_open(rf(x, r.top + 5.0, r.right - 4.0, r.bottom - 5.0), &nome, 13.0, false, move |t, key| {
+        *DIGITANDO_NOME.get() = false;
         if key != VK_ESCAPE.0 as i32 && !t.trim().is_empty() && j < a().playlists.len() {
             let n = pls::nome_livre(&a().playlists, &t, Some(j));
             a().playlists[j].name = n;
@@ -148,6 +157,7 @@ pub fn renomear(j: usize) {
             invalidate();
         }
     });
+    *DIGITANDO_NOME.get() = true;
 }
 fn apagar(j: usize) {
     let Some(nome) = a().playlists.get(j).map(|p| p.name.clone()) else { return };
