@@ -1,9 +1,11 @@
 //! Notas Adesivas (o Stickies do macOS): várias notas coloridas soltas na tela, cada uma na sua janela, com o
-//! texto num RichEdit (negrito, itálico, sublinhado, tamanho). Lugar, cor e estado em %APPDATA%\Shell\adesivos\
-//! notas.txt; o texto de cada nota em <id>.rtf ao lado.
+//! texto num RichEdit (fontes, negrito, itálico, sublinhado, listas, imagens, buscar e substituir). Lugar, cor e
+//! estado em %APPDATA%\Shell\adesivos\notas.txt; o texto de cada nota em <id>.rtf ao lado.
 //!
 //!   WacOSStickies [--novo] [--dados <pasta>]
 #![windows_subsystem = "windows"]
+
+mod extras;
 
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -57,6 +59,8 @@ struct Nota {
     suja: bool,
     /// o arquivo existe mas não abriu: nunca gravar por cima
     so_leitura: bool,
+    /// o mouse está na barra: mostra quando a nota foi criada e editada
+    mouse_na_barra: bool,
 }
 
 #[derive(Default)]
@@ -65,6 +69,9 @@ struct App {
     pasta: PathBuf,
     proximo: i32,
     saindo: bool,
+    busca: Option<extras::Busca>,
+    /// a nota onde a busca está
+    ultima: HWND,
 }
 static A: Global<Option<App>> = Global::new(None);
 fn a() -> &'static mut App {
@@ -250,14 +257,16 @@ fn criar(d: Nova) -> Option<HWND> {
         let st = WS_CHILD | WS_VISIBLE | WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL | ES_NOHIDESEL | ES_WANTRETURN) as u32);
         let edit = CreateWindowExW(WINDOW_EX_STYLE(0), MSFTEDIT_CLASS, w!(""), st, 0, 0, 10, 10, h, None, inst, None).ok()?;
         // texto simples colado mantém a fonte da nota
-        enviar(edit, EM_EXLIMITTEXT, 0, 4 * 1024 * 1024);
+        enviar(edit, EM_EXLIMITTEXT, 0, 64 * 1024 * 1024);
         let mut cf = CHARFORMAT2W::default();
         cf.Base.cbSize = std::mem::size_of::<CHARFORMAT2W>() as u32;
         cf.Base.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR;
         cf.Base.dwEffects = CFE_EFFECTS(0);
         cf.Base.crTextColor = COLORREF(0);
-        cf.Base.yHeight = 12 * 20;
-        let face: Vec<u16> = (if has_font("Helvetica") { "Helvetica" } else { "Arial" }).encode_utf16().collect();
+        let padrao = extras::padrao();
+        cf.Base.yHeight = padrao.tamanho * 20;
+        let fonte = if !padrao.fonte.is_empty() { padrao.fonte.as_str() } else if has_font("Helvetica") { "Helvetica" } else { "Arial" };
+        let face: Vec<u16> = fonte.encode_utf16().take(31).collect();
         cf.Base.szFaceName[..face.len()].copy_from_slice(&face);
         enviar(edit, EM_SETCHARFORMAT, SCF_DEFAULT as usize, &cf as *const _ as isize);
         enviar(edit, EM_SETCHARFORMAT, SCF_ALL as usize, &cf as *const _ as isize);
@@ -276,7 +285,8 @@ fn criar(d: Nova) -> Option<HWND> {
         // cantos quase retos, como no Mac (Windows 11)
         let canto = DWMWCP_ROUNDSMALL;
         let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &canto as *const _ as *const c_void, 4);
-        a().notas.push(Nota { id: d.id, h, edit, rt: None, br: None, cor: d.cor.min(CORES.len() - 1), flutua: d.flutua, translucida: d.translucida, recolhida: false, altura, suja: false, so_leitura });
+        a().notas.push(Nota { id: d.id, h, edit, rt: None, br: None, cor: d.cor.min(CORES.len() - 1), flutua: d.flutua, translucida: d.translucida, recolhida: false, altura, suja: false, so_leitura, mouse_na_barra: false });
+        DragAcceptFiles(edit, true);
         let n = nota(h)?;
         leiaute(n);
         aplicar_estado(n);
@@ -292,7 +302,8 @@ fn criar(d: Nova) -> Option<HWND> {
 fn nova_nota(cor: usize) {
     let id = a().proximo;
     a().proximo += 1;
-    if let Some(h) = criar(Nova { id, r: None, cor, flutua: false, translucida: false, recolhida: false }) {
+    let p = extras::padrao();
+    if let Some(h) = criar(Nova { id, r: None, cor, flutua: p.flutua, translucida: p.translucida, recolhida: false }) {
         if let Some(n) = nota(h) {
             n.suja = true;
             unsafe {
@@ -434,6 +445,11 @@ fn menu(h: HWND, no_texto: bool, p: POINT) {
             append_menu(m, MF_STRING, 4, &tr("Negrito\tCtrl+B"));
             append_menu(m, MF_STRING, 5, &tr("Itálico\tCtrl+I"));
             append_menu(m, MF_STRING, 6, &tr("Sublinhado\tCtrl+U"));
+            append_menu(m, MF_STRING, 7, &tr("Fontes…\tCtrl+T"));
+            let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
+            append_menu(m, MF_STRING, 40, &tr("Lista com Marcadores\tCtrl+Shift+8"));
+            append_menu(m, MF_STRING, 41, &tr("Lista Numerada\tCtrl+Shift+7"));
+            append_menu(m, MF_STRING, 42, &tr("Inserir Imagem…"));
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         }
         append_menu(m, MF_STRING, 10, &tr("Nova Nota\tCtrl+N"));
@@ -445,6 +461,18 @@ fn menu(h: HWND, no_texto: bool, p: POINT) {
         append_menu(m, marca(flutua), 30, &tr("Flutuar por Cima"));
         append_menu(m, marca(transl), 31, &tr("Janela Translúcida"));
         append_menu(m, marca(recolhida), 32, &tr("Recolher\tCtrl+M"));
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
+        append_menu(m, MF_STRING, 43, &tr("Buscar e Substituir…\tCtrl+F"));
+        append_menu(m, MF_STRING, 44, &tr("Importar…"));
+        append_menu(m, MF_STRING, 45, &tr("Exportar…"));
+        if let Ok(sub) = CreatePopupMenu() {
+            append_menu(sub, MF_STRING, 50, &tr("Por Cor"));
+            append_menu(sub, MF_STRING, 51, &tr("Por Título"));
+            append_menu(sub, MF_STRING, 52, &tr("Por Posição na Tela"));
+            // o submenu é destruído junto com o menu
+            let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, pc(&wz(&tr("Organizar"))));
+        }
+        append_menu(m, MF_STRING, 46, &tr("Usar como Padrão"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         append_menu(m, MF_STRING, 33, &tr("Apagar Nota\tCtrl+W"));
         append_menu(m, MF_STRING, 34, &tr("Encerrar Notas Adesivas\tCtrl+Q"));
@@ -470,7 +498,7 @@ fn comando(h: HWND, edit: HWND, c: u32) {
         5 => alternar_efeito(edit, CFM_ITALIC, CFE_ITALIC),
         6 => alternar_efeito(edit, CFM_UNDERLINE, CFE_UNDERLINE),
         10 => {
-            let cor = nota(h).map(|n| n.cor).unwrap_or(0);
+            let cor = extras::cor_padrao().unwrap_or_else(|| nota(h).map(|n| n.cor).unwrap_or(0));
             nova_nota(cor);
         }
         20..=25 => {
@@ -497,6 +525,18 @@ fn comando(h: HWND, edit: HWND, c: u32) {
         }
         33 => fechar_nota(h),
         34 => sair(),
+        7 => extras::escolher_fonte(h, edit),
+        40 => extras::lista(h, edit, false),
+        41 => extras::lista(h, edit, true),
+        42 => extras::escolher_imagem(h, edit),
+        43 => {
+            a().ultima = h;
+            extras::abrir_busca(h);
+        }
+        44 => extras::importar(nota(h).map(|n| n.cor).unwrap_or(0)),
+        45 => extras::exportar(edit),
+        46 => extras::usar_como_padrao(h),
+        50..=52 => extras::organizar(c - 50),
         _ => {}
     }
 }
@@ -513,7 +553,33 @@ extern "system" fn sub_edit(h: HWND, m: u32, w_: WPARAM, l: LPARAM, _: usize, _:
             }
             return LRESULT(0);
         }
+        if m == WM_DROPFILES {
+            let d = HDROP(w_.0 as *mut _);
+            let mut v = Vec::new();
+            for i in 0..DragQueryFileW(d, u32::MAX, None) {
+                let mut b = [0u16; 1024];
+                let n = DragQueryFileW(d, i, Some(&mut b)) as usize;
+                v.push(PathBuf::from(from_w(&b[..n])));
+            }
+            DragFinish(d);
+            if let Ok(pai) = GetParent(h) {
+                for p in v.iter().filter(|p| extras::e_imagem(p)) {
+                    extras::inserir_imagem(pai, h, p);
+                }
+            }
+            return LRESULT(0);
+        }
         DefSubclassProc(h, m, w_, l)
+    }
+}
+
+/// "Criada: …  Editada: …" a partir das datas do arquivo
+fn datas(id: i32) -> String {
+    let Ok(m) = std::fs::metadata(arquivo(id)) else { return String::new() };
+    let quando = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| due_text(d.as_secs() as i64 / 60, true));
+    match (quando(m.created()), quando(m.modified())) {
+        (Some(c), Some(e)) => format!("{}: {c}  ·  {}: {e}", tr("Criada"), tr("Editada")),
+        _ => String::new(),
     }
 }
 
@@ -559,6 +625,9 @@ fn pintar(h: HWND) {
         if n.flutua {
             fill(rf(fl.left + 2.0, fl.top + 2.0, fl.right - 2.0, fl.bottom - 2.0), tinta, 0.0);
         }
+        if n.mouse_na_barra && !n.recolhida {
+            text(&datas(n.id), &fmt_wa(9.5, comum::windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_NORMAL, comum::windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_CENTER), rf(20.0, 0.0, w_ - 36.0, BARRA), rgb(0, 0, 0, 0.7));
+        }
         if n.recolhida {
             let t_ = texto_de(n.edit);
             let l1 = t_.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
@@ -578,6 +647,10 @@ fn pintar(h: HWND) {
 
 extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
+        if m >= 0xC000 && m == extras::mensagem_de_busca() {
+            extras::tratar_busca(l);
+            return LRESULT(0);
+        }
         match m {
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
@@ -620,6 +693,22 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     }
                 }
                 return LRESULT(if y < BARRA { HTCAPTION } else { HTCLIENT } as isize);
+            }
+            WM_NCMOUSEMOVE => {
+                if let Some(n) = nota(h) {
+                    if !n.mouse_na_barra && w_.0 == HTCAPTION as usize {
+                        n.mouse_na_barra = true;
+                        let mut tm = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: h, dwHoverTime: 0 };
+                        let _ = TrackMouseEvent(&mut tm);
+                        let _ = InvalidateRect(h, None, FALSE);
+                    }
+                }
+            }
+            WM_NCMOUSELEAVE => {
+                if let Some(n) = nota(h) {
+                    n.mouse_na_barra = false;
+                    let _ = InvalidateRect(h, None, FALSE);
+                }
             }
             WM_NCLBUTTONDBLCLK => {
                 if w_.0 == HTCAPTION as usize {
@@ -674,6 +763,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_ACTIVATE => {
+                if loword(w_.0) != 0 {
+                    a().ultima = h;
+                }
                 let _ = InvalidateRect(h, None, FALSE);
                 if loword(w_.0) != 0 && hiword(w_.0) == 0 {
                     if let Some(n) = nota(h) {
@@ -811,11 +903,19 @@ fn main() {
     unsafe {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if a().busca.as_ref().is_some_and(|b| IsDialogMessageW(b.dlg, &msg).as_bool()) {
+                continue;
+            }
             let alvo = a().notas.iter().find(|n| n.edit == msg.hwnd || n.h == msg.hwnd).map(|n| (n.h, n.edit));
             if let Some((h, edit)) = alvo {
                 if msg.message == WM_KEYDOWN && key_down(VK_CONTROL.0) && !key_down(VK_MENU.0) {
                     let k = msg.wParam.0 as u16;
+                    let shift = key_down(VK_SHIFT.0);
                     let cmd = match k {
+                        0x38 if shift => Some(40),
+                        0x37 if shift => Some(41),
+                        x if x == 'T' as u16 => Some(7),
+                        x if x == 'F' as u16 => Some(43),
                         x if x == 'N' as u16 => Some(10),
                         x if x == 'W' as u16 => Some(33),
                         x if x == 'Q' as u16 => Some(34),
@@ -840,6 +940,11 @@ fn main() {
                         marcar_suja(h);
                         continue;
                     }
+                }
+            }
+            if let Some((h, edit)) = alvo {
+                if msg.message == WM_KEYDOWN && msg.wParam.0 as u16 == VK_TAB.0 && !key_down(VK_CONTROL.0) && extras::recuar(h, edit, key_down(VK_SHIFT.0)) {
+                    continue;
                 }
             }
             let _ = TranslateMessage(&msg);
