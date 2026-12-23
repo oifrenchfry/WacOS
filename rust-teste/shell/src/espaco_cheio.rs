@@ -252,6 +252,10 @@ fn vestir(h: HWND, r: RECT) -> bool {
     }
     true
 }
+/// ainda é a mesma janela? (o identificador de uma fechada pode ir para outra)
+fn mesma(j: &Janela) -> bool {
+    unsafe { IsWindow(hw(j.h)).as_bool() && pid_de(hw(j.h)) == j.pid }
+}
 /// devolve a moldura, o tamanho e o estado (maximizada) de antes
 fn despir(h: HWND, antes: &Antes) {
     unsafe {
@@ -397,7 +401,7 @@ fn sair(h: isize) {
     let mesa = e.mesa;
     let vazio = e.janelas.is_empty();
     let w = hw(j.h);
-    let viva = unsafe { IsWindow(w).as_bool() };
+    let viva = mesma(&j);
     if let Some((nova, origem)) = mesa {
         if viva {
             mesas::levar(w, origem);
@@ -406,7 +410,9 @@ fn sair(h: isize) {
             mesas::ir(origem);
         }
     }
-    despir(w, &j.antes);
+    if viva {
+        despir(w, &j.antes);
+    }
     if vazio {
         if let Some((nova, origem)) = mesa {
             mesas::apagar(nova, origem);
@@ -1127,7 +1133,7 @@ pub fn stop() {
     esconder_camadas();
     let espacos = std::mem::take(&mut s().espacos);
     // primeiro as molduras, que é o que não pode ficar para trás numa queda
-    for j in espacos.iter().flat_map(|e| e.janelas.iter()) {
+    for j in espacos.iter().flat_map(|e| e.janelas.iter()).filter(|j| mesma(j)) {
         despir(hw(j.h), &j.antes);
     }
     for e in &espacos {
