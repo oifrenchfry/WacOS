@@ -50,7 +50,7 @@ function Foto($nome, $p = $null, $margem = 0) {
   $b.Save("$fotos\$nome.jpg", $enc, $par); $b.Dispose()
 }
 function Fechar($p) { if (-not $p.HasExited) { $p.CloseMainWindow() | Out-Null; Start-Sleep -Seconds 2; $p.Refresh() }; if (-not $p.HasExited) { Write-Output "::warning::$($p.ProcessName) não fechou"; $p.Kill() } }
-function Dir($p, $x, $y) { Clicar $p $x $y 'dir' }
+function ClicarDir($p, $x, $y) { Clicar $p $x $y 'dir' }
 function Menu($n) { Teclas "{DOWN $n}{ENTER}" 900 }
 
 # ---- Stickies
@@ -60,40 +60,11 @@ $b = New-Object Drawing.Bitmap 160, 90; $g = [Drawing.Graphics]::FromImage($b); 
 Set-Content "$dados\lista.txt" "Imported note`r`nsecond line"
 $p = Abrir 'WacOSStickies' @('--dados', $st); Frente $p
 Teclas '^a{DEL}' 500; Teclas 'Shopping{ENTER}' 500; Teclas '^+8' 800; Teclas 'Milk{ENTER}Coffee{ENTER}' 1200
-$c = Cliente $p; Dir $p ($c.R / 2) ($c.B / 2); Menu 10; Start-Sleep 2; Teclas "$img{ENTER}" 2500
+$c = Cliente $p; ClicarDir $p ($c.R / 2) ($c.B / 2); Menu 10; Start-Sleep 2; Teclas "$img{ENTER}" 2500
 Nota "stickies janela=$($c.R)x$($c.B)"
 Foto '01-stickies-imagem' $p
 Teclas '^q' 2500; if (-not $p.HasExited) { $p.Kill() }
-
-# ---- Chess
-Remove-Item "$env:APPDATA\Shell\xadrez.txt" -ErrorAction SilentlyContinue
-$p = Abrir 'WacOSChess' $null; Frente $p
-$c = Cliente $p
-function Casa($col, $lin) {
-  $area = $c.R - 270; $lado = [Math]::Floor([Math]::Min(($area - 32) / 8, ($c.B - 80) / 8)); $x0 = [Math]::Round(($area - 8*$lado) / 2); $y0 = [Math]::Round(52 + ($c.B - 52 - 8*$lado) / 2 - 4)
-  Clicar $p ($x0 + $col*$lado + $lado/2) ($y0 + (7-$lin)*$lado + $lado/2)
-}
-function MenuX($teclas) { Clicar $p ($c.R - 28) 26; Teclas $teclas 1200 }
-Casa 4 1; Casa 4 3; Start-Sleep 4
-MenuX '{DOWN 3}{ENTER}'; MenuX '{DOWN 2}{RIGHT}{DOWN}{ENTER}'
-$pgn = "$dados\partida.pgn"
-Teclas '^s' 2000; Teclas "$pgn{ENTER}" 2000
-Nota "pgn: $((Get-Content $pgn -ErrorAction SilentlyContinue) -join ' | ')"
-# Crazyhouse: e4 d5 exd5 contra duas pessoas
-MenuX '{DOWN 3}{ENTER}'
-MenuX '{DOWN}{RIGHT}{DOWN}{ENTER}'; Teclas '{ENTER}' 1200
-$pw = $c.R - 270 + 8; $segW = ($c.R - 16 - $pw) / 2
-Clicar $p ($pw + 1.5*$segW) (52 + 4 + 48 + 14 + 20 + 13)
-function CasaM($col, $lin) {
-  $area = $c.R - 270; $lado = [Math]::Floor([Math]::Min(($area - 32) / 8, ($c.B - 80) / 9.5)); $x0 = [Math]::Round(($area - 8*$lado) / 2); $y0 = [Math]::Round(52 + ($c.B - 52 - 9.5*$lado) / 2 - 4) + 0.75*$lado
-  Clicar $p ($x0 + $col*$lado + $lado/2) ($y0 + (7-$lin)*$lado + $lado/2)
-}
-CasaM 4 1; CasaM 4 3; CasaM 3 6; CasaM 3 4; CasaM 4 3; CasaM 3 4
-Nota "xadrez: $((Get-Content "$env:APPDATA\Shell\xadrez.txt") -join ' / ')"
-Teclas '^o' 2000; Teclas "$pgn{ENTER}" 2500
-Nota "depois de abrir: $((Get-Content "$env:APPDATA\Shell\xadrez.txt") -join ' / ')"
-Foto '02-chess-pgn-aberto' $p
-Fechar $p
+Nota "stickies arquivos: $((Get-ChildItem $st -Recurse -Name) -join ' | ')"
 
 # ---- Voice Memos (sem som no runner: uma gravação pronta)
 $gr = "$dados\gravacoes"; New-Item -ItemType Directory -Force $gr | Out-Null
@@ -103,26 +74,11 @@ $bw.Write([char[]]'RIFF'); $bw.Write([uint32](36 + $n*2)); $bw.Write([char[]]'WA
 foreach ($i in 0..($n-1)) { $env_ = [Math]::Abs([Math]::Sin($i / 14000.0)) * (0.3 + 0.7 * [Math]::Abs([Math]::Sin($i / 3100.0))); $bw.Write([int16](26000 * $env_ * [Math]::Sin($i * 0.0627))) }
 $bw.Flush(); [IO.File]::WriteAllBytes("$gr\Interview.wav", $ms.ToArray())
 $p = Abrir 'WacOSVoiceMemos' @('--dados', $gr); Frente $p
-$c = Cliente $p
-Teclas '^d' 1500
-Foto '03-memos' $p
 Clicar $p 140 68; Menu 3; Teclas 'Work{ENTER}' 1500
-Clicar $p 140 68; Start-Sleep 1; Foto '04-memos-menu-pastas'; Teclas '{ESC}' 600
 Clicar $p 140 68; Menu 1
-Dir $p 140 150; Start-Sleep 1; Foto '05-memos-menu-gravacao'; Teclas '{DOWN 5}{ENTER}' 1500
-Foto '06-memos-depois' $p
+ClicarDir $p 140 150; Start-Sleep 1; Foto '02-memos-menu'; Teclas '{DOWN 5}{ENTER}' 1500
+Foto '03-memos-depois' $p
 Nota "gravacoes: $((Get-ChildItem $gr -Recurse -Name) -join ' | ')"
-Fechar $p
-
-# ---- Stocks
-Remove-Item "$env:APPDATA\Shell\bolsa.txt" -ErrorAction SilentlyContinue
-$p = Abrir 'WacOSStocks' $null; Frente $p; Start-Sleep 14
-$c = Cliente $p
-Clicar $p 100 (170 + 3*56 + 12); Start-Sleep 9; Foto '07-stocks' $p
-$larg = [Math]::Min(($c.R - 28 - 318) / 11, 58)
-Clicar $p (318 + 9*$larg + $larg/2) 128; Start-Sleep 7; Foto '08-stocks-10a' $p
-$o = New-Object U+POINT; [U]::ClientToScreen($p.MainWindowHandle, [ref]$o) | Out-Null
-[U]::SetCursorPos($o.X + 600, $o.Y + 300) | Out-Null; foreach ($i in 1..4) { [U]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); Start-Sleep -Milliseconds 150 }; Start-Sleep 2; Foto '09-stocks-rolado' $p
 Fechar $p
 
 # ---- Font Book
@@ -133,12 +89,22 @@ $c = Cliente $p
 $busca = [Math]::Max(120, [Math]::Min(220, $c.R - 190 - 360))
 function Vista($k) { Clicar $p ($c.R - 12 - $busca - 118 + 36*$k + 16) 26 }
 Clicar $p 100 215; Menu 1; Start-Sleep 1; Teclas 'My set{ENTER}' 1200
-Clicar $p 100 66; Vista 0; Start-Sleep 1; Foto '10-fontbook-grade' $p
-Vista 2; Start-Sleep 1; Foto '11-fontbook-lista' $p
-Clicar $p 100 95; Clicar $p 300 79; Start-Sleep 1; Foto '12-fontbook-ficha' $p
-Clicar $p 218 26; Start-Sleep 1
-Dir $p 300 79; Start-Sleep 2; Foto '13-fontbook-menu'; Teclas '{DOWN 6}{ENTER}' 2500
-Nota "desativadas: $((Get-Content "$env:APPDATA\Shell\fontes-desativadas.txt" -ErrorAction SilentlyContinue) -join ' / ') | colecoes: $((Get-Content "$env:APPDATA\Shell\fontes-colecoes.txt" -ErrorAction SilentlyContinue) -join ' / ')"
-Foto '14-fontbook-depois' $p
+Clicar $p 100 95; Vista 2; Start-Sleep 1
+ClicarDir $p 300 79; Start-Sleep 2; Foto '04-fontbook-menu'; Teclas '{DOWN 6}{ENTER}' 2500
+Nota "desativadas: $((Get-Content "$env:APPDATA\Shell\fontes-desativadas.txt" -ErrorAction SilentlyContinue) -join ' / ')"
+Foto '05-fontbook-desativada' $p
+Clicar $p 100 124; Start-Sleep 1; Clicar $p 100 124; Start-Sleep 1; Foto '06-fontbook-lateral' $p
 Fechar $p
-Get-ChildItem $fotos | ForEach-Object { Nota "$($_.Name) $($_.Length)" }
+
+# ---- o que o Yahoo manda de valor de mercado e lucro
+$ag = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) WacOS-Stocks/1.0'
+$agora = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+foreach ($u in @(
+  "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/AAPL?symbol=AAPL&type=trailingMarketCap&period1=493590000&period2=$agora",
+  "https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/AAPL?symbol=AAPL&type=quarterlyMarketCap,quarterlyPeRatio,annualDilutedEPS&period1=493590000&period2=$agora",
+  "https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/AAPL?symbol=AAPL&type=trailingMarketCap,trailingPeRatio,trailingDilutedEPS&period1=$($agora - 2592000)&period2=$($agora - 86400)",
+  "https://query1.finance.yahoo.com/v7/finance/quote?symbols=AAPL")) {
+  $r = (curl.exe -s -m 30 -A $ag -w "`n%{http_code}" $u) -join ' '
+  if ($r.Length -gt 700) { $r = $r.Substring(0, 450) + ' ... ' + $r.Substring($r.Length - 200) }
+  Nota "yahoo $($u.Substring(8, 6)) $($u -replace '.*[?]','') => $r"
+}

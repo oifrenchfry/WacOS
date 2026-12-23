@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: |
-          cargo build --release -p wacos-adesivos -p wacos-fontes -p wacos-xadrez -p wacos-gravador -p wacos-bolsa 2>&1 | Tee-Object build.log
+          cargo build --release -p wacos-adesivos -p wacos-fontes -p wacos-gravador 2>&1 | Tee-Object build.log
           if ($LASTEXITCODE) { Select-String build.log -Pattern '^error' -Context 0,6 | Select-Object -First 8 | ForEach-Object { Write-Output "::error::$((@($_.Line) + $_.Context.PostContext) -join '%0A')" }; exit 1 }
           cargo build --profile dll -p wacos-janelas
           if ($LASTEXITCODE) { exit 1 }
@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6, 7]
+        n: [1, 2, 3]
     steps:
       - uses: actions/download-artifact@v4
         with:
