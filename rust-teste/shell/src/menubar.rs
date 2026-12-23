@@ -3550,18 +3550,28 @@ pub fn bandeja_mudou() {
 fn render_if_changed() {
     let _m = crate::medidor::m("barra: render_if_changed");
     let st = &s().st;
-    let mut sig = format!("{}|{}|{}|{}|{:?}", s().app_name, clock_text(), ui::dark() as i32, s().titles.join(""), barra_cor_fixa());
+    let mut et = crate::medidor::etapas();
+    let hora = clock_text();
+    et.marca("relogio");
+    let escuro = ui::dark() as i32;
+    et.marca("tema");
+    let mut sig = format!("{}|{}|{}|{}|{:?}", s().app_name, hora, escuro, s().titles.join(""), barra_cor_fixa());
+    et.marca("nome, menus e cor");
     // A linha possui timer leve próprio; atualiza o cache aqui só quando o texto mudou.
     let letra = if shell::setting("barra_letra", "1") != "0" { ilha::letra_texto() } else { String::new() };
     sig += &format!("|{letra}");
     *ULTIMA_LETRA.get() = letra;
+    et.marca("letra da musica");
     sig.push_str(&shell::setting("barra_sigla_teclado", "pais"));
     sig.push_str(&shell::setting("barra_teclado_toque", "0"));
     sig += &format!("|{}{}{}{}{}{}|{:?}|{}|{}|{}", st.wlan as i32, st.wifi_on as i32, st.wired as i32, st.bt as i32, st.sound as i32, st.muted as i32, st.battery, (st.vol * 3.0).round(), st.hkl, st.phones as i32);
+    et.marca("estado do sistema");
     for t in tray::icons() {
         sig += &format!("|{}{}{}", t.icon.0 as isize, t.hidden as i32, is_shown(&t) as i32);
     }
+    et.marca("icones da bandeja");
     sig += &format!("|{}|{}", crate::barraicones::assinatura(), DRAG.get().0);
+    et.marca("icones da barra");
     let mut rc = RECT::default();
     unsafe {
         let _ = GetClientRect(s().bar, &mut rc);
@@ -3574,6 +3584,7 @@ fn render_if_changed() {
         }
     }
     sig += &format!("|{}-{}", s().vao_e, s().vao_d);
+    et.marca("tamanhos");
     if sig == s().last_sig {
         return;
     }
