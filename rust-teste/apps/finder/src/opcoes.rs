@@ -170,6 +170,7 @@ pub fn save_options() {
     l.push(format!("ocultos={}", b(s.show_hidden)));
     l.push(format!("enterAbre={}", b(s.enter_abre)));
     l.push(format!("cacheMiniaturas={}", b(s.thumbnail_cache)));
+    l.push(format!("sugerirNomes={}", b(s.sugerir_nomes)));
     l.push(format!("calcFolderSizes={}", b(s.calc_folder_sizes)));
     l.push(format!("gitBadges={}", b(s.git_badges)));
     l.push(format!("asyncFileOps={}", b(s.async_file_ops)));
@@ -244,6 +245,7 @@ pub fn load_options() {
             "ocultos" => s.show_hidden = v != 0.0,
             "enterAbre" => s.enter_abre = v != 0.0,
             "cacheMiniaturas" => s.thumbnail_cache = v != 0.0,
+            "sugerirNomes" => s.sugerir_nomes = v != 0.0,
             "calcFolderSizes" => s.calc_folder_sizes = v != 0.0,
             "gitBadges" => s.git_badges = v != 0.0,
             "asyncFileOps" => s.async_file_ops = v != 0.0,
