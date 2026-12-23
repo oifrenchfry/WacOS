@@ -1,4 +1,5 @@
-//! As respostas do Yahoo Finance (/v8/finance/chart e /v1/finance/search) e os números na tela. Sem Windows aqui.
+//! As respostas do Yahoo Finance (/v8/finance/chart, /v1/finance/search e /ws/fundamentals-timeseries) e os
+//! números na tela. Sem Windows aqui.
 //! O serviço não é oficial e não pede chave; se mudar, o app mostra "—".
 
 use serde_json::Value;
@@ -83,6 +84,61 @@ pub fn busca(json: &str) -> Vec<(String, String, String)> {
         .collect()
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Noticia {
+    pub titulo: String,
+    pub fonte: String,
+    pub link: String,
+    /// unix
+    pub quando: i64,
+}
+
+/// as notícias que vêm junto da busca; só as com endereço https
+pub fn noticias(json: &str) -> Vec<Noticia> {
+    let v: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+    v["news"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| {
+            let link = n["link"].as_str()?;
+            (link.starts_with("https://") && !link.contains(['"', ' '])).then(|| Noticia {
+                titulo: n["title"].as_str().unwrap_or_default().to_string(),
+                fonte: n["publisher"].as_str().unwrap_or_default().to_string(),
+                link: link.to_string(),
+                quando: n["providerPublishTime"].as_i64().unwrap_or(0),
+            })
+        })
+        .filter(|n| !n.titulo.is_empty())
+        .collect()
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Fundamentos {
+    pub valor_mercado: Option<f64>,
+    /// preço / lucro
+    pub pl: Option<f64>,
+    /// lucro por ação
+    pub lpa: Option<f64>,
+}
+
+/// o último valor de cada série
+pub fn fundamentos(json: &str) -> Option<Fundamentos> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let mut f = Fundamentos::default();
+    for r in v["timeseries"]["result"].as_array()? {
+        let Some(tipo) = r["meta"]["type"][0].as_str() else { continue };
+        let ultimo = r[tipo].as_array().and_then(|a| a.iter().rev().find_map(|x| x["reportedValue"]["raw"].as_f64()));
+        match tipo {
+            "trailingMarketCap" => f.valor_mercado = ultimo,
+            "trailingPeRatio" => f.pl = ultimo,
+            "trailingDilutedEPS" => f.lpa = ultimo,
+            _ => {}
+        }
+    }
+    Some(f)
+}
+
 /// o que pode ir num endereço e no arquivo da lista
 pub fn simbolo_ok(s: &str) -> bool {
     !s.is_empty() && s.len() <= 20 && s.chars().all(|c| c.is_ascii_alphanumeric() || "^.-=".contains(c))
@@ -147,6 +203,15 @@ mod testes {
         assert_eq!(c.pontos, vec![(1, 101.0), (3, 110.0)]);
         assert!(cotacao(r#"{"chart":{"result":null,"error":{"code":"Not Found"}}}"#).is_none());
         assert!(cotacao("Too Many Requests").is_none());
+    }
+
+    #[test]
+    fn noticias_e_fundamentos() {
+        let j = r#"{"news":[{"title":"A","publisher":"P","link":"https://x.example/a","providerPublishTime":5},{"title":"B","link":"file:///c"},{"title":"","link":"https://x.example/c"}]}"#;
+        assert_eq!(noticias(j), vec![Noticia { titulo: "A".into(), fonte: "P".into(), link: "https://x.example/a".into(), quando: 5 }]);
+        let j = r#"{"timeseries":{"result":[{"meta":{"type":["trailingMarketCap"]},"trailingMarketCap":[{"reportedValue":{"raw":1.0}},{"reportedValue":{"raw":2.5}},null]},{"meta":{"type":["trailingPeRatio"]}}]}}"#;
+        assert_eq!(fundamentos(j), Some(Fundamentos { valor_mercado: Some(2.5), pl: None, lpa: None }));
+        assert!(fundamentos("Too Many Requests").is_none());
     }
 
     #[test]
