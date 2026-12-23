@@ -52,7 +52,7 @@ jobs:
         env:
           WACOS_TEST_TOOLS: '1'
         run: |
-          cargo test --no-fail-fast -p wacos-safari -p wacos-arquivador -p wacos-shell -p wacos-ajustes 2>&1 | Tee-Object -FilePath tests.log
+          cargo test --no-fail-fast -p wacos-cofre -p wacos-icloud -p wacos-safari -p wacos-arquivador -p wacos-shell -p wacos-ajustes 2>&1 | Tee-Object -FilePath tests.log
           $code = $LASTEXITCODE
           Select-String -Path tests.log -Pattern '^test result' | ForEach-Object { $_.Line } | Group-Object | ForEach-Object { "$($_.Name)" } | Out-String | ForEach-Object { Write-Output "::notice::$($_.Trim() -replace "`r?`n", '%0A')" }
           Select-String -Path tests.log -Pattern '^test .*FAILED$|panicked at|^error' -Context 0,2 | Select-Object -First 9 | ForEach-Object { Write-Output "::error::$((@($_.Line) + $_.Context.PostContext) -join '%0A')" }

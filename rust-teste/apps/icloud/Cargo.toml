@@ -1,0 +1,27 @@
+[package]
+name = "wacos-icloud"
+version = "0.1.0"
+edition = "2021"
+description = "Mail, Pages, Numbers e Keynote: o iCloud.com numa janela do WacOS (WebView2)"
+publish = false
+build = "../../recursos/build.rs"
+
+[[bin]]
+name = "WacOSMail"
+path = "src/mail.rs"
+
+[[bin]]
+name = "WacOSPages"
+path = "src/pages.rs"
+
+[[bin]]
+name = "WacOSNumbers"
+path = "src/numbers.rs"
+
+[[bin]]
+name = "WacOSKeynote"
+path = "src/keynote.rs"
+
+[dependencies]
+comum = { package = "wacos-comum", path = "../../comum" }
+webview2-com = "0.33"
