@@ -537,13 +537,27 @@ fn set_title() {
         let _ = SetWindowTextW(a().hwnd, pc(&t));
     }
 }
+/// marcação ainda não exportada: oferece exportar antes de fechar ou trocar de documento. false = desistiu
+fn largar_marcacao() -> bool {
+    if !a().dirty || a().anns.is_empty() {
+        return true;
+    }
+    let r = message_box(&tr("Exportar a marcação antes de fechar?"), &tr("Pré-Visualização"), MB_YESNOCANCEL | MB_ICONWARNING);
+    if r == IDYES {
+        export();
+        return !a().dirty;
+    }
+    r != IDCANCEL
+}
 fn open(path: &str) {
     // vídeo ou música (Discord: um .mp4 abria aqui com "Não foi possível abrir"): vai para o QuickTime/Música
     if a().foto.is_none() && !is_pdf(path) && !is_image(path) && comum::nomes::abrir_no_app_mac_sempre(path) {
         return;
     }
+    if !largar_marcacao() || !edicao::novo_documento() {
+        return;
+    }
     gif_para();
-    edicao::novo_documento();
     let a = a();
     a.pages.clear();
     a.path = path.to_string();
@@ -790,10 +804,10 @@ fn drop_res() {
         create_res();
         let (z, f, ro, sx, sy) = (a().zoom, a().fit, a().rot, a().sx, a().sy);
         let p = a().path.clone();
-        let anns = std::mem::take(&mut a().anns);
+        let (anns, dirty) = (std::mem::take(&mut a().anns), a().dirty);
         open(&p);
         let a = a();
-        (a.zoom, a.fit, a.rot, a.sx, a.sy, a.anns) = (z, f, ro, sx, sy, anns);
+        (a.zoom, a.fit, a.rot, a.sx, a.sy, a.anns, a.dirty) = (z, f, ro, sx, sy, anns, dirty);
     }
 }
 
@@ -2330,20 +2344,8 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 DragFinish(hd);
             }
             WM_CLOSE => {
-                if !edicao::pode_fechar() {
+                if !largar_marcacao() || !edicao::pode_fechar() {
                     return LRESULT(0);
-                }
-                if a().dirty && !a().anns.is_empty() {
-                    let r = message_box(&tr("Exportar a marcação antes de fechar?"), &tr("Pré-Visualização"), MB_YESNOCANCEL | MB_ICONWARNING);
-                    if r == IDCANCEL {
-                        return LRESULT(0);
-                    }
-                    if r == IDYES {
-                        export();
-                        if a().dirty {
-                            return LRESULT(0);
-                        }
-                    }
                 }
                 let _ = DestroyWindow(h);
             }

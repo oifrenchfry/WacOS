@@ -162,7 +162,8 @@ fn titulo_app() -> String {
 
 // ------------------------------------------------------------------ os dados
 fn carregar() {
-    if app2d::modo_foto() {
+    // um diálogo aberto deixa o app trancar no meio de uma ação: trancado, as senhas não voltam para a memória
+    if app2d::modo_foto() || a().estado != Estado::Aberto {
         return;
     }
     let mut itens = Vec::new();

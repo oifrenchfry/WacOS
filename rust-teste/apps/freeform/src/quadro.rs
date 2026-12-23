@@ -188,6 +188,8 @@ impl Quadro {
 pub struct Historia {
     antes: Vec<Vec<Item>>,
     depois: Vec<Vec<Item>>,
+    /// os itens logo depois do último desfazer/refazer: o refazer só vale enquanto nada mudou
+    base: Vec<Item>,
 }
 
 impl Historia {
@@ -200,21 +202,30 @@ impl Historia {
         if self.antes.len() > MAX_DESFAZER {
             self.antes.remove(0);
         }
-        self.depois.clear();
+    }
+    /// joga fora o refazer se algo mudou desde o último desfazer/refazer (só clicar num item não muda)
+    fn conferir(&mut self, itens: &[Item]) {
+        if self.base != itens {
+            self.depois.clear();
+        }
     }
     pub fn desfazer(&mut self, itens: &mut Vec<Item>) -> bool {
+        self.conferir(itens);
         // um passo que não mudou nada não conta
         while let Some(a) = self.antes.pop() {
             if a != *itens {
                 self.depois.push(std::mem::replace(itens, a));
+                self.base.clone_from(itens);
                 return true;
             }
         }
         false
     }
     pub fn refazer(&mut self, itens: &mut Vec<Item>) -> bool {
+        self.conferir(itens);
         let Some(d) = self.depois.pop() else { return false };
         self.antes.push(std::mem::replace(itens, d));
+        self.base.clone_from(itens);
         true
     }
 }

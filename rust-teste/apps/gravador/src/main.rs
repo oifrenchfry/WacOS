@@ -219,14 +219,24 @@ fn abrir_primeira() {
     }
 }
 
-/// um nome livre na pasta: "Nova Gravação", "Nova Gravação 2"...
+/// um nome livre na pasta da vista, para uma gravação nova
 fn livre(base: &str) -> PathBuf {
-    let base = wav::nome_de_arquivo(base);
-    let base = if base.is_empty() { "Audio".to_string() } else { base };
     let dir = match &a().vista {
         Vista::Pasta(p) => a().pasta.join(p),
         _ => a().pasta.clone(),
     };
+    livre_em(&dir, base)
+}
+
+/// ao lado de uma gravação que já existe (cópia, corte, sobra), o nome tem de estar livre na pasta dela
+fn livre_ao_lado(arquivo: &Path, base: &str) -> PathBuf {
+    livre_em(arquivo.parent().unwrap_or(&a().pasta), base)
+}
+
+/// um nome livre na pasta: "Nova Gravação", "Nova Gravação 2"...
+fn livre_em(dir: &Path, base: &str) -> PathBuf {
+    let base = wav::nome_de_arquivo(base);
+    let base = if base.is_empty() { "Audio".to_string() } else { base };
     let mut p = dir.join(format!("{base}.wav"));
     let mut n = 2;
     while p.exists() {
@@ -303,7 +313,7 @@ fn terminar_gravacao() -> Option<(PathBuf, usize)> {
         }
     }
     // não deu para juntar: o que foi gravado vira uma gravação separada, sem se perder
-    let destino = livre(&tr("Nova Gravação"));
+    let destino = livre_ao_lado(&gravado, &tr("Nova Gravação"));
     let _ = std::fs::rename(&gravado, &destino);
     Some((destino, 0))
 }
@@ -504,8 +514,8 @@ fn duplicar() {
     let Some(x) = &a().aberta else { return };
     let arquivo = x.arquivo.clone();
     let base = arquivo.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let novo = arquivo.with_file_name(livre(&format!("{base} ({})", tr("cópia"))).file_name().unwrap_or_default());
-    if novo.exists() || biblioteca::copiar(&arquivo, &novo).is_err() {
+    let novo = livre_ao_lado(&arquivo, &format!("{base} ({})", tr("cópia")));
+    if biblioteca::copiar(&arquivo, &novo).is_err() {
         avisar(&tr("Não foi possível salvar o documento."));
         return;
     }
@@ -761,7 +771,7 @@ fn salvar_corte() {
         return;
     }
     let base = x.arquivo.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let destino = livre(&format!("{base} ({})", tr("aparada")));
+    let destino = livre_ao_lado(&x.arquivo, &format!("{base} ({})", tr("aparada")));
     let mut dados = wav::cabecalho(x.formato, trecho.len()).to_vec();
     dados.extend_from_slice(trecho);
     if comum::ajustes::gravar_texto_atomico_sem_trava(&destino, &dados).is_err() {
@@ -1416,7 +1426,8 @@ fn main() {
     for dir in std::iter::once(String::new()).chain(biblioteca::pastas(&a().pasta)) {
         let sobra = a().pasta.join(dir).join(TRABALHO);
         if sobra.exists() {
-            let _ = std::fs::rename(&sobra, sobra.with_file_name(livre(&tr("Nova Gravação")).file_name().unwrap_or_default()));
+            // o nome tem de estar livre nesta pasta: o rename passaria por cima de uma gravação
+            let _ = std::fs::rename(&sobra, livre_ao_lado(&sobra, &tr("Nova Gravação")));
         }
     }
     listar();
