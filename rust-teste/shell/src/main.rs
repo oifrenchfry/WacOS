@@ -123,6 +123,7 @@ mod ui;
 mod vidro;
 mod voz;
 mod widgets;
+mod sem_admin; // com o Shell elevado, os programas abertos por ele saem como o usuário comum
 mod semwin; // "chega de Windows": o gancho que passa as janelas do Windows ainda sem troca para os painéis do Mac
 mod folha; // a folha do Mac genérica (controles e botões) dessas trocas
 mod conflito_windows; // o conflito de nomes ao copiar/mover na pergunta do Finder
@@ -173,6 +174,11 @@ fn main() {
         std::process::exit(0);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // o Claude Code, no modo agente da Ilha, pergunta por aqui antes de cada ferramenta (siri_agente_api.rs)
+    if args.iter().any(|a| a == "--confirmar-ferramenta") {
+        shell::load_settings();
+        std::process::exit(siri::gancho_confirmar());
+    }
     if let Some(r) = ajudante::rodar(&args) {
         std::process::exit(r);
     }
