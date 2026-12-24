@@ -4,6 +4,7 @@ name: tmp-fork-package
 on:
   push:
     branches: [claude/project-thread-7c4wur]
+  workflow_dispatch:
 
 permissions:
   contents: read
