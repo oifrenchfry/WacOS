@@ -32,7 +32,7 @@ use comum::windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use comum::windows::Win32::UI::WindowsAndMessaging::*;
 use comum::*;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
-use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, CapturePreviewCompletedHandler, CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler, NavigationCompletedEventHandler};
+use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, CapturePreviewCompletedHandler, CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler, NavigationCompletedEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler};
 
 use crate::papel_din::{avisar, avisar_janelas, definir_parado, id_fonte, mostrar, pasta_dados, shell_pid, MotorCfg, CLASSE, K_POS, MOSTRANDO, TESTE};
 use crate::papel_din_formatos::{self as fmt, Tipo};
@@ -915,8 +915,8 @@ impl Motor {
         let _ = std::fs::create_dir_all(&dados);
         let opts = CoreWebView2EnvironmentOptions::default();
         unsafe {
-            // o papel toca sozinho (vídeo com som também, sem esperar um clique) e não abre o SmartScreen
-            opts.set_additional_browser_arguments("--autoplay-policy=no-user-gesture-required --disable-features=msSmartScreenProtection,Translate".to_string());
+            // o papel toca sozinho (vídeo com som também, sem esperar um clique)
+            opts.set_additional_browser_arguments("--autoplay-policy=no-user-gesture-required --disable-features=Translate".to_string());
         }
         let telas: Vec<(HWND, Rc<RefCell<Option<ICoreWebView2Controller>>>, Rc<Cell<bool>>)> = self
             .telas
@@ -995,6 +995,7 @@ impl Motor {
                             })),
                             &mut tok,
                         );
+                        bloquear_extras(&w);
                         // as APIs que os papéis web do Wallpaper Engine e do Lively chamam (senão muitos nem começam)
                         let props2 = props.clone();
                         let w_props = w.clone();
@@ -1456,6 +1457,40 @@ unsafe extern "system" fn janela_proc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) ->
             LRESULT(0)
         }
         _ => DefWindowProcW(h, m, wp, l),
+    }
+}
+
+/// papel de parede não abre janelas, não baixa arquivos e não ganha permissões (câmera, microfone, local...) (W6)
+unsafe fn bloquear_extras(w: &ICoreWebView2) {
+    let mut tok = Default::default();
+    let _ = w.add_NewWindowRequested(
+        &NewWindowRequestedEventHandler::create(Box::new(|_, a| {
+            if let Some(a) = a {
+                a.SetHandled(true)?;
+            }
+            Ok(())
+        })),
+        &mut tok,
+    );
+    let _ = w.add_PermissionRequested(
+        &PermissionRequestedEventHandler::create(Box::new(|_, a| {
+            if let Some(a) = a {
+                a.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+            }
+            Ok(())
+        })),
+        &mut tok,
+    );
+    if let Ok(w4) = w.cast::<ICoreWebView2_4>() {
+        let _ = w4.add_DownloadStarting(
+            &DownloadStartingEventHandler::create(Box::new(|_, a| {
+                if let Some(a) = a {
+                    a.SetCancel(true)?;
+                }
+                Ok(())
+            })),
+            &mut tok,
+        );
     }
 }
 

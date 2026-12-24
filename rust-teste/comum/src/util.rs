@@ -768,6 +768,13 @@ mod golden_tokens_tests {
     }
 }
 
+/// um arquivo citado por um projeto de papel de parede que aponta para a rede (\\\\servidor\\...) fora da pasta do
+/// próprio projeto: só conferir se ele existe já manda a identificação do Windows para o servidor
+pub fn rede_de_fora(pasta: &str, f: &str) -> bool {
+    let normal = |t: &str| t.replace('/', "\\").to_lowercase();
+    let (pasta, f) = (normal(pasta), normal(f));
+    f.starts_with("\\\\") && (!f.starts_with(&format!("{}\\", pasta.trim_end_matches('\\'))) || f.contains("\\..\\"))
+}
 /// as pastas da Steam (a instalação, pelo Registro, e as outras bibliotecas do libraryfolders.vdf)
 pub fn bibliotecas_steam() -> Vec<String> {
     let mut steams = vec!["C:\\Program Files (x86)\\Steam".to_string(), "C:\\Program Files\\Steam".to_string()];
