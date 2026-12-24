@@ -1,0 +1,81 @@
+# TEMPORARY: the same checks on build 848d380 and on the build installed now (3da1d43), to compare.
+name: tmp-ui
+
+on:
+  push:
+    branches: [claude/project-thread-7c4wur]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  ui:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: new, name: WacOS-848d380, run: 51495500089 }
+          - { build: old, name: WacOS-3da1d43, run: 51450568295 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: pkg
+      - name: ffmpeg for a test video
+        continue-on-error: true
+        shell: pwsh
+        run: choco install ffmpeg -y --no-progress
+      - shell: powershell
+        run: ./.github/tmp-ui/drive.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.build }}
+          path: C:\wacos-shots
+          retention-days: 1
+  show:
+    needs: ui
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        f: ['1-desktop', '1b-desktop-later', '5-dock-first-icon', '6-app-menu', '7-maximized', '8-desktop-again']
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: shots-new
+      - run: command -v convert || (sudo apt-get update -q && sudo apt-get install -y -q imagemagick)
+      - run: |
+          convert "${{ matrix.f }}.png" -resize '900x>' -quality 45 s.jpg
+          base64 -w0 s.jpg | fold -w 4000 > b.txt
+          echo >> b.txt
+      - run: |
+          i=0
+          sed -n '1,10p' b.txt | while read -r l; do
+            [ -n "$l" ] || continue
+            i=$((i+1)); n=${{ matrix.f }}; printf '::notice title=%s-%03d::%s\n' "${n%%-*}" "$i" "$l"
+          done
+      - run: |
+          i=10
+          sed -n '11,20p' b.txt | while read -r l; do
+            [ -n "$l" ] || continue
+            i=$((i+1)); n=${{ matrix.f }}; printf '::notice title=%s-%03d::%s\n' "${n%%-*}" "$i" "$l"
+          done
+      - run: |
+          i=20
+          sed -n '21,30p' b.txt | while read -r l; do
+            [ -n "$l" ] || continue
+            i=$((i+1)); n=${{ matrix.f }}; printf '::notice title=%s-%03d::%s\n' "${n%%-*}" "$i" "$l"
+          done
+      - run: |
+          i=30
+          sed -n '31,40p' b.txt | while read -r l; do
+            [ -n "$l" ] || continue
+            i=$((i+1)); n=${{ matrix.f }}; printf '::notice title=%s-%03d::%s\n' "${n%%-*}" "$i" "$l"
+          done

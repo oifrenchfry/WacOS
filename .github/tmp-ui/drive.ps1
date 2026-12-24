@@ -35,6 +35,11 @@ public class W {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  public static List<IntPtr> Consoles() {
+    var v = new List<IntPtr>();
+    EnumWindows((h, l) => { if (IsWindowVisible(h)) { var s = new StringBuilder(128); GetClassName(h, s, 128); var c = s.ToString(); if (c == "ConsoleWindowClass" || c == "CASCADIA_HOSTING_WINDOW_CLASS") v.Add(h); } return true; }, IntPtr.Zero);
+    return v;
+  }
   public static List<string> Windows() {
     var v = new List<string>();
     EnumWindows((h, l) => { if (IsWindowVisible(h)) { var s = new StringBuilder(128); GetClassName(h, s, 128); R r; GetWindowRect(h, out r); v.Add(s + " " + r.l + " " + r.t + " " + r.r + " " + r.b); } return true; }, IntPtr.Zero);
@@ -59,12 +64,17 @@ $ini['relogio_segundos'] = '1'
 $ini['papel_dinamico'] = "$work\wall.html"
 [IO.File]::WriteAllLines("$cfg\ajustes.txt", [string[]]($ini.Keys | Sort-Object | ForEach-Object { "$_=$($ini[$_])" }), (New-Object Text.UTF8Encoding $true))
 
+function HideConsoles { foreach ($h in [W]::Consoles()) { [W]::ShowWindow($h, 6) | Out-Null } }
+HideConsoles
 Start-Process "$dest\bin\WacOSShell.exe" -WorkingDirectory "$dest\bin"
 Start-Sleep 60
+HideConsoles; Start-Sleep 25
 Note "shell running: $([bool](Get-Process WacOSShell -ErrorAction SilentlyContinue))"
 Note "windows:%0A$(([W]::Windows() | Where-Object { $_ -match '^(Shell|Sequoia|WacOS|Bar)' }) -join '%0A')"
 [W]::SetCursorPos(500, 400) | Out-Null
 Shot '1-desktop'
+Start-Sleep -Milliseconds 1500
+Shot '1b-desktop-later'
 
 # the clock with seconds: the top right corner four times, 1.3 s apart, stacked and enlarged
 $w = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width
@@ -85,11 +95,11 @@ Shot '4-clock-clicked'
 Click 500 400
 
 # open an app from the Dock: the first icon
-$dock = [W]::Windows() | Where-Object { $_ -like 'ShellDock *' } | Select-Object -First 1
+$dock = [W]::Windows() | Where-Object { $_ -like 'ShellDockFundo *' } | Select-Object -First 1
 Note "dock window: $dock"
 if ($dock) {
   $p = $dock -split ' '
-  Click ([int]$p[1] + 40) ([int](([int]$p[4]) - 38)) 8000
+  Click ([int]$p[1] + 28) ([int](([int]$p[2] + [int]$p[4]) / 2)) 10000
 }
 Shot '5-dock-first-icon'
 $f = Get-Process WacOSFinder -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
