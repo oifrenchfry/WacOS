@@ -28,7 +28,7 @@ com nome hexadecimal para `bin\janelas\WacOSWindow-AAAAMMDD-HHMMSS-mmm.dll`, e a
 
 ```
 These files are part of WacOS, an open-source macOS-style shell for Windows
-(https://github.com/renzyxreal/WacOS). WacOSGancho.dll is a tiny loader built from
+(https://github.com/renzyxx/WacOS). WacOSGancho.dll is a tiny loader built from
 src/janelas/gancho.cpp in that repository: the WacOS shell installs it with
 SetWindowsHookEx(WH_GETMESSAGE) on the threads of the user's own app windows so
 WacOSWindow.dll can draw a macOS-style title bar (traffic-light buttons). It only

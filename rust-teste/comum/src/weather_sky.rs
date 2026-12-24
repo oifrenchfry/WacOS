@@ -49,15 +49,6 @@ impl Sky {
         self != Self::Unknown && !(self == Self::Clear && day)
     }
 
-    /// intervalo entre os quadros do céu animado (ms). Chuva e neve cruzam o widget depressa; a foto, as estrelas e a
-    /// névoa andam poucos pixels por segundo, e 10 quadros por segundo mostram o mesmo movimento com menos CPU
-    pub fn frame_ms(self) -> u32 {
-        match self {
-            Self::Rain(_) | Self::Snow(_) | Self::Storm => 40,
-            _ => 100,
-        }
-    }
-
     pub fn colors(self, day: bool) -> (Cor, Cor) {
         let (top, horizon) = match (self, day) {
             (Self::Clear | Self::Clouds(1..=2), true) => ((22, 81, 148), (50, 124, 165)),
@@ -306,16 +297,6 @@ mod tests {
         assert!(Sky::Clear.moves(false));
         assert!(Sky::Fog.moves(false));
         assert!(!Sky::Unknown.moves(true));
-    }
-
-    #[test]
-    fn only_falling_weather_needs_the_full_frame_rate() {
-        for sky in [Sky::Rain(1), Sky::Snow(2), Sky::Storm] {
-            assert_eq!(sky.frame_ms(), 40);
-        }
-        for sky in [Sky::Clear, Sky::Clouds(3), Sky::Fog] {
-            assert_eq!(sky.frame_ms(), 100);
-        }
     }
 
     #[test]

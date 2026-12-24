@@ -218,7 +218,9 @@ fn current_user_sid() -> Option<String> {
             return None;
         }
         let _tok_guard = SendHandle(tok);
-        let mut buf = [0u64; 32]; // alinhado para o TOKEN_USER
+        // TOKEN_USER contains a pointer. Give Windows an aligned buffer with
+        // room for the variable-length SID that follows the struct.
+        let mut buf = [0usize; 256 / std::mem::size_of::<usize>()];
         let mut got = 0u32;
         if GetTokenInformation(
             tok,
@@ -1064,6 +1066,11 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_current_user_sid_from_the_process_token() {
+        assert!(current_user_sid().is_some_and(|sid| sid.starts_with("S-1-")));
+    }
 
     #[test]
     fn shared_state_layout_matches_cpp_contract() {

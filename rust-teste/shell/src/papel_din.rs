@@ -55,8 +55,6 @@ const CLASSE_CTL: &str = "SequoiaMesaControle";
 const WM_PD_ESTADO: u32 = WM_APP + 4;
 /// Shell -> motor: a mesa mexeu (as janelas voltam para baixo dela)
 const WM_PD_MESA: u32 = WM_APP + 3;
-/// Shell -> motor: wParam = os monitores cobertos (um bit por monitor)
-const WM_PD_TELAS: u32 = WM_APP + 5;
 /// Shell -> motor (WM_COPYDATA): o som mudou ("1"/"0")
 const K_SOM: usize = 1;
 /// motor -> Shell (WM_COPYDATA, dwData = tipo | geração << 8)
@@ -285,16 +283,11 @@ impl MotorCfg {
 /// os pedidos do Shell que a janela de mensagens do motor recebeu
 static PEDIDO_ESTADO: AtomicU32 = AtomicU32::new(u32::MAX);
 static PEDIDO_MESA: AtomicBool = AtomicBool::new(false);
-static PEDIDO_TELAS: AtomicU32 = AtomicU32::new(0);
 static PEDIDO_SOM: AtomicU32 = AtomicU32::new(u32::MAX);
 unsafe extern "system" fn motor_msg_proc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_PD_ESTADO => {
             PEDIDO_ESTADO.store(wp.0 as u32, Ordering::Relaxed);
-            LRESULT(0)
-        }
-        WM_PD_TELAS => {
-            PEDIDO_TELAS.store(wp.0 as u32, Ordering::Relaxed);
             LRESULT(0)
         }
         WM_PD_MESA => {
@@ -391,7 +384,6 @@ pub fn motor_processo(args: &[String]) -> i32 {
             2 => break,
             _ => {}
         }
-        m.cobertas(PEDIDO_TELAS.load(Ordering::Relaxed));
         m.passo();
     }
     m.dormir();
@@ -756,10 +748,16 @@ unsafe extern "system" fn tique_timer(_: HWND, _: u32, _: usize, _: u32) {
     tique();
 }
 /// o que o papel deve fazer agora
-fn desejado(c: &Config, falhou: bool, coberta: bool) -> Estado {
+fn desejado(c: &Config, falhou: bool, tipo: Option<Tipo>) -> Estado {
     if falhou || c.pausado || (c.pausar_economia && crate::leve::economia()) {
         Estado::Dormindo
-    } else if (c.pausar_cobertura && (crate::jogo::vidro_pausado() || (coberta && !crate::revelar::active()))) || crate::leve::tela_apagada() {
+    } else if crate::leve::tela_apagada()
+        || (c.pausar_cobertura
+            && (crate::jogo::vidro_pausado()
+                || (!crate::revelar::active() && coberta() && (tipo != Some(Tipo::Web) || parado().is_some()))))
+    {
+        // Antes de ocultar uma página por cobertura, deixe o motor produzir o
+        // primeiro quadro parado se o papel não veio com uma prévia.
         Estado::Pausado
     } else {
         Estado::Tocando
@@ -822,9 +820,7 @@ pub fn tique() {
         ajustar_timer(0);
         return;
     }
-    // uma conferência só por tique: serve para pausar e para não desenhar nos monitores cobertos
-    let cob = if c.pausar_cobertura && !c.pausado && !st.falhou { cobertas() } else { Vec::new() };
-    let d = desejado(&c, st.falhou, !cob.is_empty() && cob.iter().all(|&x| x));
+    let d = desejado(&c, st.falhou, tipo);
     if st.ultimo_desejado != Some(d) {
         log!("papel dinâmico: {}", match d {
             Estado::Tocando => "tocar",
@@ -862,15 +858,6 @@ pub fn tique() {
         Estado::Dormindo => {
             if st.filho.is_some() && st.enviado != Estado::Dormindo && enviar_estado(Estado::Dormindo) {
                 st.enviado = Estado::Dormindo;
-            }
-        }
-    }
-    if d == Estado::Tocando && st.filho.is_some() {
-        let mascara = if !crate::revelar::active() { cob.iter().take(32).enumerate().fold(0usize, |m, (i, &c)| m | (c as usize) << i) } else { 0 };
-        let h = janela_motor();
-        if !h.0.is_null() {
-            unsafe {
-                let _ = PostMessageW(h, WM_PD_TELAS, WPARAM(mascara), LPARAM(0));
             }
         }
     }
@@ -936,11 +923,11 @@ pub fn mesa_vai_aparecer() {
 }
 
 // ------------------------------------------------------------------ cobertura
-/// cada monitor está coberto? Junta as janelas de cima (até a mesa) e mede quanto de cada monitor sobra à vista
-fn cobertas() -> Vec<bool> {
+/// a mesa está coberta? Junta as janelas de cima (até a mesa) e mede quanto de cada monitor sobra à vista
+fn coberta() -> bool {
     let mons = Motor::monitores();
     if mons.is_empty() {
-        return Vec::new();
+        return false;
     }
     struct Cx {
         me: u32,
@@ -988,12 +975,15 @@ fn cobertas() -> Vec<bool> {
     unsafe {
         let mut cx = Cx { me: GetCurrentProcessId(), teste: TESTE.lock().unwrap().is_some(), cob: CreateRectRgn(0, 0, 0, 0), tmp: CreateRectRgn(0, 0, 0, 0) };
         let _ = EnumWindows(Some(cb), LPARAM(&mut cx as *mut _ as isize));
-        let mut todas = Vec::new();
+        let mut todas = true;
         for m in &mons {
             let _ = SetRectRgn(cx.tmp, m.left, m.top, m.right, m.bottom);
             CombineRgn(cx.tmp, cx.tmp, cx.cob, RGN_DIFF);
             let area_mon = ((m.right - m.left) as f64 * (m.bottom - m.top) as f64).max(1.0);
-            todas.push(area_regiao(cx.tmp) / area_mon < COBERTA_FRACAO);
+            if area_regiao(cx.tmp) / area_mon >= COBERTA_FRACAO {
+                todas = false;
+                break;
+            }
         }
         let _ = DeleteObject(cx.cob);
         let _ = DeleteObject(cx.tmp);
@@ -1177,6 +1167,10 @@ pub fn teste(caminho: &str, saida: &str) -> i32 {
     let pausa_cpu = (cpu3 - cpu2) as f64 / 10_000.0 / 1.5;
     anota!("3. coberta: o controle mandou {:?}; em 1,5 s a captura recebeu {} quadros; CPU do motor {pausa_cpu:.1} ms/s", ctrl().enviado, c3 - c2);
     ok &= ctrl().enviado == Estado::Pausado && c3 - c2 <= 1;
+    if tipo == Tipo::Web {
+        anota!("   página pausada: mostrando {}; quadro parado {:?}", mostrando(), parado());
+        ok &= !mostrando() && parado().is_some();
+    }
     unsafe {
         let _ = DestroyWindow(cobre);
     }
@@ -1186,7 +1180,7 @@ pub fn teste(caminho: &str, saida: &str) -> i32 {
     bomba(1000);
     let c5 = capturas.load(Ordering::Relaxed);
     anota!("4. descoberta: {:?}; a captura voltou a receber {} quadros/s", ctrl().enviado, c5 - c4);
-    ok &= ctrl().enviado == Estado::Tocando && c5 - c4 >= 5;
+    ok &= ctrl().enviado == Estado::Tocando && mostrando() && c5 - c4 >= 5;
     drop(sessao);
     // 5. "Pausar" no Ajustes: o motor sai
     let mut c = base.clone();

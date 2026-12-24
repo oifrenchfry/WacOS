@@ -55,8 +55,6 @@ pub struct Tela {
     desenhou: bool,
     web: Option<Rc<RefCell<Option<ICoreWebView2Controller>>>>,
     web_pronta: Rc<Cell<bool>>,
-    /// um app cobre este monitor: nada é desenhado nele
-    coberta: bool,
 }
 /// a página não carregou (sem internet, arquivo que sumiu): tenta de novo
 const WEB_FALHOU: u8 = 1;
@@ -118,13 +116,11 @@ pub struct Motor {
     web_url: String,
     web_tentar: Option<Instant>,
     web_tentativas: u32,
-    /// monitores cobertos (um bit por monitor, na ordem de `monitores()`)
-    mascara_coberta: u32,
-    /// a máscara já vale em todas as telas (o laço do vídeo passa aqui centenas de vezes por segundo)
-    mascara_aplicada: Option<u32>,
     pausado_desde: Option<Instant>,
     pub falhou: bool,
     parado_feito: bool,
+    web_previa: Option<Rc<Cell<Option<bool>>>>,
+    web_previa_proxima: Instant,
     acordou: Option<Instant>,
     /// mouse repassado à página web: o último ponto, o botão esquerdo e a janela do Chromium de cada tela
     mouse: Option<(POINT, bool)>,
@@ -161,11 +157,11 @@ impl Motor {
             web_url: String::new(),
             web_tentar: None,
             web_tentativas: 0,
-            mascara_coberta: 0,
-            mascara_aplicada: None,
             pausado_desde: None,
             falhou: false,
             parado_feito: false,
+            web_previa: None,
+            web_previa_proxima: Instant::now(),
             acordou: None,
             mouse: None,
             mouse_alvos: Vec::new(),
@@ -258,33 +254,6 @@ impl Motor {
         };
         ate.max(1)
     }
-    /// (o Shell confere) os monitores cobertos: neles nada é desenhado (W10)
-    pub fn cobertas(&mut self, mascara: u32) {
-        self.mascara_coberta = mascara;
-        if self.mascara_aplicada == Some(mascara) || self.estado != Estado::Tocando || self.telas.is_empty() {
-            return;
-        }
-        let mons = Self::monitores();
-        let mut tudo = true;
-        for t in self.telas.iter_mut() {
-            let c = mons.iter().position(|r| *r == t.r).is_some_and(|i| i < 32 && mascara & (1 << i) != 0);
-            if c == t.coberta {
-                continue;
-            }
-            // a página só é escondida depois de ter aparecido (senão nunca apareceria)
-            if let Some(w) = t.web.as_ref().and_then(|w| w.borrow().clone()) {
-                if !t.na_tela {
-                    tudo = false;
-                    continue;
-                }
-                unsafe {
-                    let _ = w.SetIsVisible(!c);
-                }
-            }
-            t.coberta = c;
-        }
-        self.mascara_aplicada = tudo.then_some(mascara);
-    }
     pub fn passo(&mut self) {
         if self.estado != Estado::Tocando {
             return;
@@ -324,6 +293,10 @@ impl Motor {
         log!("papel dinâmico: pausado (a mesa está coberta, um jogo na frente ou a tela apagada)");
         self.estado = Estado::Pausado;
         self.pausado_desde = Some(Instant::now());
+        if self.tipo() == Some(Tipo::Web) {
+            // A mesa volta a mostrar a imagem deste papel antes de esconder a página.
+            mostrar(false);
+        }
         if let Some(v) = &self.video {
             unsafe {
                 let _ = v.eng.Pause();
@@ -350,16 +323,18 @@ impl Motor {
                 let _ = v.eng.Play();
             }
         }
-        for t in self.telas.iter_mut() {
-            t.coberta = false;
+        for t in &self.telas {
             if let Some(c) = t.web.as_ref().and_then(|w| w.borrow().clone()) {
                 unsafe {
                     let _ = c.SetIsVisible(true);
                 }
             }
         }
-        self.mascara_aplicada = None;
-        self.cobertas(self.mascara_coberta);
+        if self.tipo() == Some(Tipo::Web) && !self.telas.is_empty() && self.telas.iter().all(|t| t.na_tela) {
+            // Reabra a transparência da mesa depois da superfície do WebView voltar.
+            unsafe { let _ = DwmFlush(); }
+            mostrar(true);
+        }
         self.anim_prox = Instant::now();
     }
 
@@ -407,7 +382,6 @@ impl Motor {
         cx.achou
     }
     fn criar_telas(&mut self) {
-        self.mascara_aplicada = None;
         let hi = unsafe { GetModuleHandleW(None).map(|m| HINSTANCE(m.0)).unwrap_or_default() };
         let nome = wz(CLASSE);
         // sem superfície própria (a swap chain e o WebView2 desenham por cima); o programa (tipo App) é uma janela
@@ -424,7 +398,7 @@ impl Motor {
             unsafe {
                 SetWindowLongPtrW(h, GWLP_USERDATA, mesa.0 as isize);
             }
-            self.telas.push(Tela { h, r, mesa, sc: None, alvo: None, tam: (0, 0), na_tela: false, desenhou: false, web: None, web_pronta: Rc::new(Cell::new(false)), coberta: false });
+            self.telas.push(Tela { h, r, mesa, sc: None, alvo: None, tam: (0, 0), na_tela: false, desenhou: false, web: None, web_pronta: Rc::new(Cell::new(false)) });
         }
         avisar_janelas(self.telas.iter().map(|t| t.h.0 as isize).collect());
     }
@@ -512,6 +486,7 @@ impl Motor {
     /// solta tudo: a mesa volta a desenhar o quadro parado e só depois as janelas somem
     pub fn dormir(&mut self) {
         self.guardar_quadro_atual();
+        self.web_previa = None;
         if let Some((mut ch, _)) = self.app.take() {
             // o programa do papel fecha junto (era nosso: foi aberto pelo motor)
             let _ = ch.kill();
@@ -823,9 +798,6 @@ impl Motor {
             let mut guardar: Option<(u32, u32, Vec<u32>)> = None;
             for i in 0..self.telas.len() {
                 let Some(sc) = self.telas[i].sc.clone() else { continue };
-                if self.telas[i].coberta && self.telas[i].desenhou {
-                    continue;
-                }
                 let r = self.telas[i].r;
                 let (n, (sw, sh)) = cobrir(nat.0, nat.1, (r.right - r.left) as u32, (r.bottom - r.top) as u32);
                 let Ok(tex) = sc.GetBuffer::<ID3D11Texture2D>(0) else { continue };
@@ -905,9 +877,6 @@ impl Motor {
             for i in 0..self.telas.len() {
                 let t = &mut self.telas[i];
                 let Some(sc) = t.sc.clone() else { continue };
-                if t.coberta && t.desenhou {
-                    continue;
-                }
                 if t.alvo.is_none() {
                     let Ok(sf) = sc.GetBuffer::<IDXGISurface>(0) else { continue };
                     let bp = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE }, dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, colorContext: std::mem::ManuallyDrop::new(None) };
@@ -1341,25 +1310,48 @@ impl Motor {
         }
         self.talvez_mostrar();
         // o quadro parado da página: a foto que o próprio WebView2 tira, 2 s depois de aparecer (a animação já começou)
-        if !self.parado_feito && MOSTRANDO.load(Ordering::Relaxed) && self.acordou.is_some_and(|a| a.elapsed() > Duration::from_secs(2)) {
-            self.parado_feito = true;
-            let Some(c) = self.telas.first().and_then(|t| t.web.as_ref()).and_then(|w| w.borrow().clone()) else { return };
+        self.web_quadro_parado();
+    }
+
+    fn web_quadro_parado(&mut self) {
+        if self.parado_feito {
+            return;
+        }
+        if let Some(captura) = &self.web_previa {
+            let Some(ok) = captura.get() else { return };
+            self.web_previa = None;
             let p = format!("{}\\parado-{}.png", pasta_dados(), self.id);
             let tmp = format!("{p}.tmp");
-            unsafe {
-                use comum::windows::Win32::System::Com::{STGM_CREATE, STGM_WRITE};
-                use comum::windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
-                let Ok(w) = c.CoreWebView2() else { return };
-                let Ok(st) = SHCreateStreamOnFileEx(pc(&wz(&tmp)), (STGM_CREATE | STGM_WRITE).0, 0, true, None) else { return };
-                let st2 = st.clone();
-                let feito = CapturePreviewCompletedHandler::create(Box::new(move |r| {
-                    drop(st2);
-                    if r.is_ok() && std::fs::rename(&tmp, &p).is_ok() {
-                        definir_parado(&p);
-                    }
-                    Ok(())
-                }));
-                let _ = w.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &st, &feito);
+            // O callback já devolveu o stream ao WebView. Agora podemos renomear o arquivo.
+            if ok && std::fs::rename(&tmp, &p).is_ok() {
+                self.parado_feito = true;
+                definir_parado(&p);
+            } else {
+                let _ = std::fs::remove_file(&tmp);
+            }
+            return;
+        }
+        if !MOSTRANDO.load(Ordering::Relaxed)
+            || self.acordou.is_none_or(|a| a.elapsed() < Duration::from_secs(2))
+            || Instant::now() < self.web_previa_proxima
+        {
+            return;
+        }
+        let tmp = format!("{}\\parado-{}.png.tmp", pasta_dados(), self.id);
+        self.web_previa_proxima = Instant::now() + Duration::from_secs(2);
+        let Some(c) = self.telas.first().and_then(|t| t.web.as_ref()).and_then(|w| w.borrow().clone()) else { return };
+        unsafe {
+            use comum::windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
+            let Ok(w) = c.CoreWebView2() else { return };
+            let Ok(st) = SHCreateStreamOnFileEx(pc(&wz(&tmp)), (STGM_CREATE | STGM_WRITE).0, 0, true, None) else { return };
+            let captura = Rc::new(Cell::new(None));
+            let sinal = captura.clone();
+            let feito = CapturePreviewCompletedHandler::create(Box::new(move |r| {
+                sinal.set(Some(r.is_ok()));
+                Ok(())
+            }));
+            if w.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &st, &feito).is_ok() {
+                self.web_previa = Some(captura);
             }
         }
     }
