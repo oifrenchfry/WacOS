@@ -45,16 +45,16 @@ pub fn decifrar(caminho: &std::path::Path, senha: &str) -> Cifra {
     }
 }
 
-fn paginas(d: &Document) -> Vec<ObjectId> {
+pub(crate) fn paginas(d: &Document) -> Vec<ObjectId> {
     d.get_pages().into_values().collect()
 }
 
-fn resolver<'a>(d: &'a Document, o: &'a Object) -> &'a Object {
+pub(crate) fn resolver<'a>(d: &'a Document, o: &'a Object) -> &'a Object {
     d.dereference(o).map(|x| x.1).unwrap_or(o)
 }
 
 /// o valor de `chave` no dicionário ou num dos pais (páginas e campos herdam)
-fn herdado<'a>(d: &'a Document, id: ObjectId, chave: &[u8]) -> Option<&'a Object> {
+pub(crate) fn herdado<'a>(d: &'a Document, id: ObjectId, chave: &[u8]) -> Option<&'a Object> {
     let mut atual = d.get_object(id).ok()?.as_dict().ok()?;
     for _ in 0..32 {
         if let Ok(v) = atual.get(chave) {
@@ -66,7 +66,7 @@ fn herdado<'a>(d: &'a Document, id: ObjectId, chave: &[u8]) -> Option<&'a Object
 }
 
 /// copia para cada página o que ela herdava da árvore, para poder mudar de lugar
-fn achatar(d: &mut Document) {
+pub(crate) fn achatar(d: &mut Document) {
     for id in paginas(d) {
         let mut copiar = Vec::new();
         for chave in [&b"Resources"[..], b"MediaBox", b"CropBox", b"Rotate"] {
@@ -83,7 +83,7 @@ fn achatar(d: &mut Document) {
 }
 
 /// refaz a árvore de páginas com `ordem` (todas filhas da raiz)
-fn montar(d: &mut Document, ordem: Vec<ObjectId>) -> Result<(), Erro> {
+pub(crate) fn montar(d: &mut Document, ordem: Vec<ObjectId>) -> Result<(), Erro> {
     let raiz = d.catalog().map_err(e)?.get(b"Pages").and_then(Object::as_reference).map_err(e)?;
     for &id in &ordem {
         d.get_dictionary_mut(id).map_err(e)?.set("Parent", raiz);
@@ -107,6 +107,32 @@ pub fn girar(d: &mut Document, i: usize, graus: i64) -> Result<(), Erro> {
     Ok(())
 }
 
+/// recorta a página `i`; `area` em frações da página como é vista. O resto continua no arquivo, só não aparece.
+pub fn recortar(d: &mut Document, i: usize, area: [f32; 4]) -> Result<(), Erro> {
+    let id = *paginas(d).get(i).ok_or("página")?;
+    let caixa = herdado(d, id, b"CropBox").and_then(|o| numeros(d, o)).or_else(|| herdado(d, id, b"MediaBox").and_then(|o| numeros(d, o))).unwrap_or([0.0, 0.0, 612.0, 792.0]);
+    let giro = herdado(d, id, b"Rotate").and_then(|o| resolver(d, o).as_i64().ok()).unwrap_or(0);
+    let r = da_vista(area, caixa, giro);
+    d.get_dictionary_mut(id).map_err(e)?.set("CropBox", r.iter().map(|&v| Object::Real(v as _)).collect::<Vec<_>>());
+    Ok(())
+}
+
+/// o contrário de `na_vista`: de frações da página como é vista para coordenadas do PDF
+pub fn da_vista(area: [f32; 4], caixa: [f32; 4], giro: i64) -> [f32; 4] {
+    let (w, h) = (caixa[2] - caixa[0], caixa[3] - caixa[1]);
+    let p = |x: f32, y: f32| {
+        let (u, v) = match giro.rem_euclid(360) {
+            90 => (y, x),
+            180 => (1.0 - x, y),
+            270 => (1.0 - y, 1.0 - x),
+            _ => (x, 1.0 - y),
+        };
+        (caixa[0] + u * w, caixa[1] + v * h)
+    };
+    let (a, b) = (p(area[0].clamp(0.0, 1.0), area[1].clamp(0.0, 1.0)), p(area[2].clamp(0.0, 1.0), area[3].clamp(0.0, 1.0)));
+    [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]
+}
+
 /// a última página não sai: um PDF sem páginas não abre
 pub fn apagar(d: &mut Document, i: usize) -> Result<(), Erro> {
     achatar(d);
@@ -114,7 +140,8 @@ pub fn apagar(d: &mut Document, i: usize) -> Result<(), Erro> {
     if i >= v.len() || v.len() < 2 {
         return Err("página".into());
     }
-    v.remove(i);
+    let fora = v.remove(i);
+    super::pdfx::esquecer_paginas(d, &[fora]);
     montar(d, v)
 }
 
@@ -128,6 +155,22 @@ pub fn mover(d: &mut Document, de: usize, para: usize) -> Result<(), Erro> {
     let p = v.remove(de);
     v.insert(para, p);
     montar(d, v)
+}
+
+/// as páginas na ordem pedida (`ordem[k]` = a página que passa a ser a k-ésima)
+pub fn reordenar(d: &mut Document, ordem: &[usize]) -> Result<(), Erro> {
+    achatar(d);
+    let v = paginas(d);
+    let mut vistos = vec![false; v.len()];
+    for &i in ordem {
+        if i >= v.len() || std::mem::replace(&mut vistos[i], true) {
+            return Err("página".into());
+        }
+    }
+    if ordem.len() != v.len() {
+        return Err("página".into());
+    }
+    montar(d, ordem.iter().map(|&i| v[i]).collect())
 }
 
 /// põe todas as páginas de `outro` antes da posição `em` e diz quantas entraram
@@ -167,7 +210,7 @@ pub struct Campo {
 }
 
 /// texto de um PDF: UTF-16BE com BOM, ou (quase) Latin-1
-fn texto(o: &Object) -> String {
+pub(crate) fn texto(o: &Object) -> String {
     match o {
         Object::String(b, _) if b.starts_with(&[0xFE, 0xFF]) => String::from_utf16_lossy(&b[2..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect::<Vec<_>>()),
         Object::String(b, _) => b.iter().map(|&c| c as char).collect(),
@@ -176,7 +219,7 @@ fn texto(o: &Object) -> String {
     }
 }
 
-fn para_pdf(s: &str) -> Object {
+pub(crate) fn para_pdf(s: &str) -> Object {
     if s.is_ascii() {
         return Object::string_literal(s);
     }
@@ -185,7 +228,7 @@ fn para_pdf(s: &str) -> Object {
     Object::String(b, StringFormat::Hexadecimal)
 }
 
-fn numeros(d: &Document, o: &Object) -> Option<[f32; 4]> {
+pub(crate) fn numeros(d: &Document, o: &Object) -> Option<[f32; 4]> {
     let a = resolver(d, o).as_array().ok()?;
     let v: Vec<f32> = a.iter().filter_map(|x| resolver(d, x).as_float().ok().map(|f| f as f32)).collect();
     let v: [f32; 4] = v.try_into().ok()?;
@@ -420,6 +463,18 @@ mod testes {
 
     fn larguras(d: &Document) -> Vec<i64> {
         paginas(d).iter().map(|&id| herdado(d, id, b"MediaBox").unwrap().as_array().unwrap()[2].as_i64().unwrap()).collect()
+    }
+
+    #[test]
+    fn recorte_volta_para_o_mesmo_lugar_em_qualquer_giro() {
+        let caixa = [10.0, 20.0, 410.0, 620.0];
+        let area = [0.1, 0.2, 0.6, 0.9];
+        for giro in [0, 90, 180, 270, -90] {
+            let volta = na_vista(da_vista(area, caixa, giro), caixa, giro);
+            for (a, b) in area.iter().zip(volta) {
+                assert!((a - b).abs() < 1e-4, "giro {giro}: {volta:?}");
+            }
+        }
     }
 
     #[test]

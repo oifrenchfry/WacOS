@@ -22,6 +22,8 @@ pub fn senha() -> String {
 struct Ed {
     /// a cópia com as mudanças (None = o arquivo como está no disco)
     copia: Option<String>,
+    /// as cópias deste documento: ficam enquanto ele estiver aberto, para o Ctrl+Z voltar a elas
+    copias: Vec<String>,
     n: u32,
     campos: Vec<Campo>,
     /// a caixa de texto aberta sobre um campo (ou a da senha)
@@ -41,107 +43,69 @@ pub fn arquivo() -> String {
     ed().copia.clone().unwrap_or_else(|| a().path.clone())
 }
 
-pub fn alterado() -> bool {
-    ed().copia.is_some()
+/// a cópia na tela (None = o arquivo do disco), para o desfazer
+pub fn copia() -> Option<String> {
+    ed().copia.clone()
 }
 
-fn apagar_copia() {
-    if let Some(c) = ed().copia.take() {
-        let _ = std::fs::remove_file(c);
+/// uma cópia temporária que some junto com as outras quando o documento fecha
+pub fn guardar_copia(c: String) {
+    ed().copias.push(c);
+}
+
+/// volta a uma cópia guardada
+pub fn usar_copia(c: Option<String>) {
+    if let Some(x) = &c {
+        if !ed().copias.contains(x) {
+            ed().copias.push(x.clone());
+        }
+    }
+    if c != ed().copia {
+        recarregar(c);
     }
 }
 
-/// antes de abrir outro documento: oferece salvar e esquece o anterior.
-/// false = não deu para salvar; fica no documento atual, que as alterações só existem na cópia
-pub fn novo_documento() -> bool {
+/// ao abrir outro documento ou fechar: esquece o anterior e apaga as cópias dele
+pub fn novo_documento() {
     fechar_caixa();
-    if alterado() {
-        let r = message_box(&tr("Salvar as alterações no PDF?"), &tr("Pré-Visualização"), MB_YESNO | MB_ICONWARNING);
-        if r == IDYES && !salvar() {
-            return false;
-        }
-        apagar_copia();
+    ed().copia = None;
+    for c in ed().copias.drain(..) {
+        let _ = std::fs::remove_file(c);
     }
     SENHA.lock().unwrap_or_else(|e| e.into_inner()).clear();
     ed().campos.clear();
     ed().pedindo_senha = false;
-    true
 }
 
-/// ao fechar a janela: false = o usuário desistiu de fechar
-pub fn pode_fechar() -> bool {
-    commit();
-    if !alterado() {
-        return true;
-    }
-    let r = message_box(&tr("Salvar as alterações no PDF?"), &tr("Pré-Visualização"), MB_YESNOCANCEL | MB_ICONWARNING);
-    if r == IDCANCEL || (r == IDYES && !salvar()) {
-        return false;
-    }
-    apagar_copia();
-    true
-}
-
-/// ao sair da conta ou desligar: pergunta como no fechar, mas não apaga a cópia (o desligamento pode ser cancelado)
-pub fn pode_desligar() -> bool {
-    commit();
-    if !alterado() {
-        return true;
-    }
-    let r = message_box(&tr("Salvar as alterações no PDF?"), &tr("Pré-Visualização"), MB_YESNOCANCEL | MB_ICONWARNING);
-    r != IDCANCEL && (r != IDYES || salvar())
-}
-
-pub fn salvar() -> bool {
-    commit();
-    let Some(c) = ed().copia.clone() else { return true };
-    let alvo = a().path.clone();
-    let tmp = format!("{alvo}.tmp");
-    // o desenhista abre o arquivo por pouco tempo: algumas tentativas bastam
-    let ok = std::fs::copy(&c, &tmp).is_ok() && (0..20).any(|_| std::fs::rename(&tmp, &alvo).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(50)); false });
-    if ok {
-        recarregar_de(None);
-    } else {
-        let _ = std::fs::remove_file(&tmp);
-        message_box(&tr("Não foi possível salvar o PDF."), &tr("Pré-Visualização"), MB_OK | MB_ICONERROR);
-    }
-    ok
-}
-
-/// manda o desenhista reabrir (a cópia nova, ou o original) sem perder a rolagem
-fn recarregar_de(copia: Option<String>) {
-    let velha = std::mem::replace(&mut ed().copia, copia);
+/// manda o desenhista reabrir (a cópia, ou o original) sem perder a rolagem
+pub fn recarregar(copia: Option<String>) {
+    ed().copia = copia;
+    ed().campos.clear();
     let a = a();
     a.gen += 1;
     a.pages.clear();
     a.error.clear();
+    a.marcados.clear();
     busca::novo_documento();
-    let (m, cv) = fila();
-    let mut f = m.lock().unwrap();
-    f.jobs.clear();
-    f.path = arquivo();
-    f.gen = a.gen;
-    cv.notify_one();
-    drop(f);
-    if let Some(v) = velha {
-        let _ = std::fs::remove_file(v);
-    }
-    set_title();
+    render::abrir(arquivo(), a.gen);
+    doc::set_title();
     invalidate();
 }
 
-/// aplica `f` ao documento da tela e mostra o resultado
-fn mudar(f: impl FnOnce(&mut lopdf::Document) -> std::result::Result<(), paginas::Erro>) -> bool {
+/// aplica `f` ao documento da tela e mostra o resultado (um passo do desfazer)
+pub fn mudar(f: impl FnOnce(&mut lopdf::Document) -> std::result::Result<(), paginas::Erro>) -> bool {
     let r = paginas::abrir(std::path::Path::new(&arquivo())).and_then(|mut d| {
         f(&mut d)?;
         ed().n += 1;
-        let c = std::env::temp_dir().join(format!("wacos-preview-{}-{}.pdf", std::process::id(), ed().n));
+        let c = sistema::temporario(&format!("paginas-{}.pdf", ed().n));
         d.save(&c).map_err(|x| x.to_string())?;
         Ok(c.to_string_lossy().into_owned())
     });
     match r {
         Ok(c) => {
-            recarregar_de(Some(c));
+            doc::lembrar();
+            ed().copias.push(c.clone());
+            recarregar(Some(c));
             true
         }
         Err(x) => {
@@ -152,9 +116,10 @@ fn mudar(f: impl FnOnce(&mut lopdf::Document) -> std::result::Result<(), paginas
     }
 }
 
-/// o documento terminou de abrir: os campos do formulário, ou o pedido de senha
+/// o documento terminou de abrir: os campos do formulário, o sumário e as notas, ou o pedido de senha
 pub fn chegou(erro: &str) {
     ed().campos.clear();
+    lateral::ler_estrutura();
     if erro == tr("O PDF tem senha.") {
         pedir_senha();
     } else if erro.is_empty() && senha().is_empty() {
@@ -166,6 +131,95 @@ pub fn chegou(erro: &str) {
 
 // ------------------------------------------------------------------ páginas
 
+/// as marcas ainda não salvas acompanham as páginas (`para(p)` = o lugar novo; None = saiu)
+pub fn remapear(para: impl Fn(usize) -> Option<usize>) {
+    a().sel = None;
+    let anns = std::mem::take(&mut a().anns);
+    a().anns = anns
+        .into_iter()
+        .filter_map(|mut an| {
+            an.page = para(an.page.max(0) as usize)? as i32;
+            Some(an)
+        })
+        .collect();
+}
+
+/// as miniaturas escolhidas, ou a página atual
+pub fn paginas_escolhidas() -> Vec<usize> {
+    if a().marcados.is_empty() {
+        vec![current_page()]
+    } else {
+        a().marcados.iter().copied().filter(|&i| i < a().pages.len()).collect()
+    }
+}
+
+pub fn girar_paginas(quais: &[usize], graus: i64) {
+    let marcados = a().marcados.clone();
+    // as marcas ainda não salvas não giram com a página: pede para salvar antes
+    if a().anns.iter().any(|an| quais.contains(&(an.page.max(0) as usize))) {
+        doc::salvar();
+        if doc::sujo() {
+            return;
+        }
+    }
+    if mudar(|d| quais.iter().try_for_each(|&i| paginas::girar(d, i, graus))) {
+        a().marcados = marcados;
+    }
+}
+
+pub fn apagar_paginas(quais: &[usize]) {
+    let n = a().pages.len();
+    let mut v: Vec<usize> = quais.iter().copied().filter(|&i| i < n).collect();
+    v.sort_unstable();
+    v.dedup();
+    if v.is_empty() || v.len() >= n {
+        return;
+    }
+    if mudar(|d| v.iter().rev().try_for_each(|&i| paginas::apagar(d, i))) {
+        remapear(|p| (!v.contains(&p)).then(|| p - v.iter().filter(|&&i| i < p).count()));
+    }
+}
+
+/// junta arquivos (PDFs inteiros, imagens como uma página cada) antes da página `em`
+pub fn inserir_arquivos(arquivos: &[String], em: usize) {
+    let mut entraram = 0;
+    let mut falharam = 0;
+    let ok = mudar(|d| {
+        for arq in arquivos {
+            let outro = if sistema::is_pdf(arq) {
+                paginas::abrir(std::path::Path::new(arq)).ok()
+            } else {
+                sistema::ler_imagem(arq).and_then(|img| {
+                    let mut n = pdfx::novo();
+                    let (w, h) = (img.w as f32 * 0.75, img.h as f32 * 0.75);
+                    let feito = if img.opaca() {
+                        let j = sistema::codificar(&img, sistema::Formato::Jpeg, 0.9, None)?;
+                        pdfx::pagina_de_imagem(&mut n, pdfx::Dados::Jpeg(&j, false), img.w, img.h, w, h)
+                    } else {
+                        pdfx::pagina_de_imagem(&mut n, pdfx::Dados::Bgra(&img.px), img.w, img.h, w, h)
+                    };
+                    feito.ok().map(|_| n)
+                })
+            };
+            match outro.and_then(|o| paginas::inserir(d, em + entraram, o).ok()) {
+                Some(k) => entraram += k,
+                None => falharam += 1,
+            }
+        }
+        if entraram == 0 {
+            return Err("nada".into());
+        }
+        Ok(())
+    });
+    if ok {
+        remapear(|p| Some(if p >= em { p + entraram } else { p }));
+        a().marcados = (em..em + entraram).collect();
+    }
+    if ok && falharam > 0 {
+        message_box(&cf!(tr("%d arquivos não puderam ser juntados."), falharam), &tr("Pré-Visualização"), MB_OK | MB_ICONINFORMATION);
+    }
+}
+
 pub fn menu_pagina(i: usize, x: i32, y: i32) {
     commit();
     let mut p = POINT { x, y };
@@ -173,66 +227,51 @@ pub fn menu_pagina(i: usize, x: i32, y: i32) {
         let _ = ClientToScreen(a().hwnd, &mut p);
     }
     let n = a().pages.len();
+    let quais: Vec<usize> = if a().marcados.contains(&i) { a().marcados.iter().copied().collect() } else { vec![i] };
+    let varias = quais.len() > 1;
     let itens = [
         ctxmenu::Item::new(tr("Girar à Esquerda"), 1),
         ctxmenu::Item::new(tr("Girar à Direita"), 2),
         ctxmenu::Item::sep(),
-        ctxmenu::Item::new(tr("Mover para Cima"), 3).disabled(i == 0),
-        ctxmenu::Item::new(tr("Mover para Baixo"), 4).disabled(i + 1 >= n),
+        ctxmenu::Item::new(tr("Mover para Cima"), 3).disabled(i == 0 || varias),
+        ctxmenu::Item::new(tr("Mover para Baixo"), 4).disabled(i + 1 >= n || varias),
         ctxmenu::Item::new(tr("Inserir Páginas de Arquivo…"), 5),
-        ctxmenu::Item::new(tr("Apagar Página"), 6).disabled(n < 2),
+        ctxmenu::Item::new(tr(if varias { "Apagar Páginas" } else { "Apagar Página" }), 6).disabled(quais.len() >= n),
+        ctxmenu::Item::new(tr("Exportar…"), 8),
         ctxmenu::Item::sep(),
-        ctxmenu::Item::new(tr("Salvar"), 7).shortcut("Ctrl+S").disabled(!alterado()),
+        ctxmenu::Item::new(tr("Salvar"), 7).shortcut("Ctrl+S").disabled(!doc::sujo()),
     ];
     match ctxmenu::show_items(a().hwnd, p, &itens) {
-        1 => {
-            mudar(|d| paginas::girar(d, i, -90));
-        }
-        2 => {
-            mudar(|d| paginas::girar(d, i, 90));
-        }
+        1 => girar_paginas(&quais, -90),
+        2 => girar_paginas(&quais, 90),
         3 => mover(i, i - 1),
         4 => mover(i, i + 1),
         5 => inserir(i + 1),
-        6 => {
-            if mudar(|d| paginas::apagar(d, i)) {
-                a().anns.retain(|an| an.page != i as i32);
-                for an in a().anns.iter_mut().filter(|an| an.page > i as i32) {
-                    an.page -= 1;
-                }
-            }
-        }
-        7 => {
-            salvar();
-        }
+        6 => apagar_paginas(&quais),
+        7 => doc::salvar(),
+        8 => painel::exportar(),
         _ => {}
     }
 }
 
 fn mover(de: usize, para: usize) {
     if mudar(|d| paginas::mover(d, de, para)) {
-        for an in a().anns.iter_mut() {
-            if an.page == de as i32 {
-                an.page = para as i32;
-            } else if an.page == para as i32 {
-                an.page = de as i32;
-            }
-        }
+        remapear(|p| {
+            Some(if p == de {
+                para
+            } else if p == para {
+                de
+            } else {
+                p
+            })
+        });
     }
 }
 
-fn inserir(em: usize) {
-    let (p, t) = (tr("Documentos PDF"), tr("Todos"));
-    let Some(arq) = pick_file(false, &[(&p, "*.pdf"), (&t, "*.*")], None, None) else { return };
-    let mut entraram = 0;
-    if mudar(|d| {
-        let outro = paginas::abrir(std::path::Path::new(&arq))?;
-        entraram = paginas::inserir(d, em, outro)?;
-        Ok(())
-    }) {
-        for an in a().anns.iter_mut().filter(|an| an.page >= em as i32) {
-            an.page += entraram as i32;
-        }
+pub fn inserir(em: usize) {
+    let v = sistema::escolher_varios();
+    if !v.is_empty() {
+        inserir_arquivos(&v, em);
     }
 }
 
@@ -240,9 +279,6 @@ fn inserir(em: usize) {
 
 /// o retângulo do campo na tela (DIPs)
 fn na_tela(c: &Campo) -> Option<RectF> {
-    if a().rot != 0 {
-        return None;
-    }
     let r = page_rect(c.pagina as i32)?;
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     Some(rf(r.left + c.area[0] * w, r.top + c.area[1] * h, r.left + c.area[2] * w, r.top + c.area[3] * h))
@@ -433,5 +469,5 @@ pub fn mensagem_senha() {
     ed().pedindo_senha = false;
     fechar_caixa();
     *SENHA.lock().unwrap_or_else(|e| e.into_inner()) = s;
-    recarregar_de(None);
+    recarregar(None);
 }
