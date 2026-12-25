@@ -37,8 +37,13 @@ function Shot($name) {
   elseif ($script:p) { $script:p.Refresh(); if (-not $script:p.Responding) { Note "NOT RESPONDING at $name" } }
 }
 function Keys($k, $ms = 900) { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $ms }
-function Mv($x, $y) { [W]::SetCursorPos($x, $y) | Out-Null; [W]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40 }
-function Click($x, $y, $ms = 700) { Note "click target $x,$y"; Mv $x $y; Start-Sleep -Milliseconds 200; [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 80; [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds $ms }
+function Mv($x, $y) {
+  # absolute move through the input stream: SetCursorPos alone leaves this runner's pointer in the middle
+  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  [W]::mouse_event(0x8001, [int][math]::Ceiling($x * 65535 / ($b.Width - 1)), [int][math]::Ceiling($y * 65535 / ($b.Height - 1)), 0, [IntPtr]::Zero)
+  Start-Sleep -Milliseconds 40
+}
+function Click($x, $y, $ms = 700) { Mv $x $y; Start-Sleep -Milliseconds 200; [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 80; [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds $ms }
 function RClick($x, $y) { Mv $x $y; Start-Sleep -Milliseconds 200; [W]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 80; [W]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 900 }
 function Drag($x1, $y1, $x2, $y2) {
   Mv $x1 $y1; Start-Sleep -Milliseconds 200; [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150
@@ -76,11 +81,13 @@ function Abrir($argumentos) {
   $script:wd = $r.R
   Note "h=$($script:h) client at $($o.X),$($o.Y) size $($r.R)x$($r.B)"
 }
+function TestaPonteiro { $r = [W]::SetCursorPos(100, 100); $a1 = [System.Windows.Forms.Cursor]::Position; Mv 300 300; Start-Sleep -Milliseconds 200; $a2 = [System.Windows.Forms.Cursor]::Position; Note "SetCursorPos=$r at $a1; absolute at $a2" }
 function Fechar { if ($script:p -and -not $script:p.HasExited) { Keys '^w' 2000; if (-not $script:p.HasExited) { Note 'still open after Ctrl+W'; Shot "z-still-open-$($script:p.Id)"; Stop-Process -Id $script:p.Id -Force } }; Start-Sleep 1 }
 
 # ---------- PDF
 Abrir "$w\doc.pdf"
 Shot '01-pdf-open'
+TestaPonteiro
 $pg = Pagina 52
 Drag (PX $pg 73) (PY $pg 145) (PX $pg 300) (PY $pg 145)
 RClick (PX $pg 150) (PY $pg 145)
@@ -118,6 +125,79 @@ print(f"pages={len(r.pages)} secret_occurrences={t.count('SECRET')} annots={a} b
 $py | Set-Content "$w\ver.py"
 python -m pip install --quiet pypdf 2>&1 | Out-Null
 Note "saved: $(python -I $w\ver.py $w\doc.pdf 2>&1)"
+Keys '^%4' 1200
+Shot '07-highlights-sidebar'
+Keys '^%3' 1200
+Keys '^2' 1500
+Shot '08-toc-single-page'
+$pg = Pagina 52
+Click (PX $pg 130) (PY $pg 697) 1500
+Shot '09-after-link-click'
+Keys '^i' 1500
+Shot '10-info'
+Keys '{ESC}'
+Keys '^d' 800
+Keys '^%5' 1200
+Shot '11-bookmarks'
+Keys '^%6' 2500
+Shot '12-contact-sheet'
+Keys '^%2' 1200
+Keys '^1' 800
+CC ($script:wd - 70) 26 1200
+Shot '13-more-menu'
+Keys '{ESC}'
+Keys '^,' 1500
+Shot '14-settings'
+Keys '{ESC}'
+Keys '^+f' 2500
+Shot '15-slideshow'
+Keys '{ESC}' 1500
 Fechar
-if (Test-Path "$w\pv.log") { Get-Content "$w\pv.log" | Select-Object -First 30 | ForEach-Object { Note $_ } }
+
+# ---------- images
+Abrir "$w\foto.jpg $w\foto2.png $w\foto3.png"
+Shot '16-images'
+Keys '^i' 2000
+Shot '17-image-info'
+Keys '{ESC}'
+Keys '^%c' 2000
+Shot '18-adjust-color'
+Keys '{ESC}'
+Keys '^%i' 2000
+Shot '19-adjust-size'
+Keys '{ESC}'
+Keys '^+s' 2000
+Shot '20-export'
+Keys '{ESC}'
+Keys '^+k' 12000
+Shot '21-background-removed'
+Keys '^z' 1500
+Keys '^r' 1500
+Keys '^s' 3000
+python -m pip install --quiet pillow 2>&1 | Out-Null
+Note "rotated file: $(python -c "from PIL import Image; im=Image.open(r'$w\foto.jpg'); print(im.size, dict(im.getexif()))" 2>&1)"
+Shot '22-rotated-saved'
+$o = Origin
+Drag ($o.X + 400) ($o.Y + 160) ($o.X + 560) ($o.Y + 320)
+Keys '^k' 1500
+Shot '22b-crop'
+Keys '^z' 1200
+Keys '^+a' 1500
+Shot '23-image-markup-bar'
+Fechar
+
+# ---------- with the WacOS shell running: unified toolbar and menu bar
+$s = Start-Process "$bin\WacOSShell.exe" -PassThru
+Start-Sleep 25
+Abrir "$w\foto2.png $w\foto3.png"
+Start-Sleep 3
+Shot '24-shell'
+Keys '^+a' 2000
+Shot '25-shell-markup'
+Fechar
+Abrir "$w\doc.pdf"
+Start-Sleep 3
+Shot '26-shell-pdf'
+Fechar
+
 Write-Host "::notice title=log::$($log -join '%0A')"
