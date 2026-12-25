@@ -95,7 +95,7 @@ $pg = Pagina 94
 Ferr 9
 Drag (PX $pg 68) (PY $pg 176) (PX $pg 490) (PY $pg 196)
 Ferr 4
-Drag (PX $pg 300) (PY $pg 500) (PX $pg 470) (PY $pg 570)
+Drag (PX $pg 300) (PY $pg 350) (PX $pg 470) (PY $pg 400)
 Ferr 7
 Click (PX $pg 520) (PY $pg 150) 900
 Keys 'Check this' 500
@@ -167,10 +167,14 @@ Shot '21-background-removed'
 Keys '^z' 1500
 Keys '^r' 1500
 Keys '^s' 3000
-Note "rotated file: $(python -c "from PIL import Image; im=Image.open(r'$w\foto.jpg'); print(im.size, dict(im.getexif()))" 2>&1)"
 python -m pip install --quiet pillow 2>&1 | Out-Null
 Note "rotated file: $(python -c "from PIL import Image; im=Image.open(r'$w\foto.jpg'); print(im.size, dict(im.getexif()))" 2>&1)"
 Shot '22-rotated-saved'
+$o = Origin
+Drag ($o.X + 400) ($o.Y + 160) ($o.X + 560) ($o.Y + 320)
+Keys '^k' 1500
+Shot '22b-crop'
+Keys '^z' 1200
 Keys '^+a' 1500
 Shot '23-image-markup-bar'
 Fechar
@@ -189,5 +193,4 @@ Start-Sleep 3
 Shot '26-shell-pdf'
 Fechar
 
-if (Test-Path "$w\pv.log") { Get-Content "$w\pv.log" | Select-Object -First 60 | ForEach-Object { Note $_ } }
 Write-Host "::notice title=log::$($log -join '%0A')"
