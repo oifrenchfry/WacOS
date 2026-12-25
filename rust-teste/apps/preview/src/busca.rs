@@ -40,7 +40,7 @@ pub struct Estado {
 /// há texto para selecionar: não marcando, e a imagem como foi aberta ou já girada de vez, sem animar
 fn pode() -> bool {
     let a = a();
-    !a.pages.is_empty() && !a.markup && (a.pdf || (a.rot == 0 && GIF.get().is_none()))
+    !a.pages.is_empty() && !a.markup && (a.pdf || GIF.get().is_none())
 }
 fn palavras(i: usize) -> &'static [Palavra] {
     a().pages.get(i).and_then(|p| p.palavras.as_deref()).unwrap_or(&[])
@@ -51,7 +51,7 @@ pub fn pedir(i: usize) {
     if i >= a().pages.len() || a().pages[i].palavras.is_some() || a().pages[i].lendo {
         return;
     }
-    let fonte = if a().pdf { leitor::Fonte::Pdf(edicao::arquivo()) } else { leitor::Fonte::Imagem(a().img_px.clone(), a().img_w, a().img_h) };
+    let fonte = if a().pdf { leitor::Fonte::Pdf(edicao::arquivo()) } else { leitor::Fonte::Imagem(a().img.px.clone(), a().img.w, a().img.h) };
     let p = &mut a().pages[i];
     p.lendo = true;
     leitor::pedir(leitor::Pedido { gen: a().gen, pagina: i, w: p.w, h: p.h, fonte });
@@ -224,6 +224,21 @@ pub fn copiar() -> bool {
     }
     true
 }
+/// os retângulos de cada linha selecionada, por página (para destacar, sublinhar e riscar)
+pub fn retangulos_da_selecao() -> Vec<(usize, Vec<(f32, f32, f32, f32)>)> {
+    let Some((de, ate)) = limites() else { return Vec::new() };
+    (de.0..=ate.0)
+        .filter_map(|i| {
+            let (x, y) = na_pagina(i, de, ate);
+            let m = texto::marcas(palavras(i), x, y);
+            (!m.is_empty()).then_some((i, m))
+        })
+        .collect()
+}
+pub fn limpar_selecao() {
+    a().texto.sel = None;
+    invalidate();
+}
 /// há texto selecionado
 pub fn selecionado() -> bool {
     a().texto.sel.is_some()
@@ -236,12 +251,27 @@ pub fn menu(x: i32, y: i32) {
     unsafe {
         let _ = ClientToScreen(a().hwnd, &mut p);
     }
-    let itens = [ctxmenu::Item::new(tr("Copiar"), 1).shortcut("Ctrl+C"), ctxmenu::Item::new(tr("Selecionar Tudo"), 2).shortcut("Ctrl+A")];
+    let mut itens = vec![ctxmenu::Item::new(tr("Copiar"), 1).shortcut("Ctrl+C"), ctxmenu::Item::new(tr("Selecionar Tudo"), 2).shortcut("Ctrl+A")];
+    if a().pdf {
+        itens.push(ctxmenu::Item::sep());
+        itens.push(ctxmenu::Item::new(tr("Destacar"), 3).shortcut("Ctrl+Shift+H"));
+        itens.push(ctxmenu::Item::new(tr("Sublinhar"), 4));
+        itens.push(ctxmenu::Item::new(tr("Riscar"), 5));
+    }
     match ctxmenu::show_items(a().hwnd, p, &itens) {
         1 => {
             copiar();
         }
         2 => selecionar_tudo(),
+        3 => {
+            marca::destacar(T_DEST);
+        }
+        4 => {
+            marca::destacar(T_UNDER);
+        }
+        5 => {
+            marca::destacar(T_STRIKE);
+        }
         _ => {}
     }
 }
@@ -271,6 +301,9 @@ pub fn fechar() {
     a().texto.achados.clear();
     a().texto.botoes.clear();
     invalidate();
+}
+pub fn aberta() -> bool {
+    a().texto.aberta
 }
 pub fn alternar() {
     if a().texto.aberta {
@@ -319,6 +352,9 @@ fn ir(passo: i32) {
 /// rola até o resultado atual, se ele estiver fora da vista
 fn mostrar() {
     let Some(&(pg, x, y)) = a().texto.achados.get(a().texto.atual) else { return };
+    if page_rect(pg as i32).is_none() {
+        go_page(pg as i32);
+    }
     let Some(r) = page_rect(pg as i32) else { return };
     let Some(&(x0, y0, x1, y1)) = texto::marcas(palavras(pg), x, y).first() else { return };
     let z = zoom();
