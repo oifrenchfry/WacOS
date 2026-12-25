@@ -1369,18 +1369,6 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             let s = sc();
             (get_x_lparam(l) as f32 / s, get_y_lparam(l) as f32 / s, get_x_lparam(l), get_y_lparam(l))
         };
-        if matches!(m, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEMOVE) && (m != WM_MOUSEMOVE || w_.0 & 1 != 0) {
-            use std::io::Write;
-            let mut o = POINT::default();
-            let _ = ClientToScreen(h, &mut o);
-            let mut c = POINT::default();
-            let _ = GetCursorPos(&mut c);
-            let mut wr = RECT::default();
-            let _ = GetWindowRect(h, &mut wr);
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("C:\\wacos-teste\\pv.log") {
-                let _ = writeln!(f, "msg={m:x} lp={},{} cursor={},{} origin={},{} win={},{} sc={}", get_x_lparam(l), get_y_lparam(l), c.x, c.y, o.x, o.y, wr.left, wr.top, sc());
-            }
-        }
         match m {
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();

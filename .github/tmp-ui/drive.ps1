@@ -11,6 +11,7 @@ public class W {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool r);
@@ -22,6 +23,7 @@ public class W {
 }
 "@
 [W]::ShowWindow([W]::GetConsoleWindow(), 6) | Out-Null
+(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
 $log = New-Object System.Collections.ArrayList
 function Note($t) { [void]$log.Add($t) }
 function Grab {
@@ -37,18 +39,15 @@ function Shot($name) {
   elseif ($script:p) { $script:p.Refresh(); if (-not $script:p.Responding) { Note "NOT RESPONDING at $name" } }
 }
 function Keys($k, $ms = 900) { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $ms }
-function Mv($x, $y) {
-  # absolute move through the input stream: SetCursorPos alone leaves this runner's pointer in the middle
-  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-  [W]::mouse_event(0x8001, [int][math]::Ceiling($x * 65535 / ($b.Width - 1)), [int][math]::Ceiling($y * 65535 / ($b.Height - 1)), 0, [IntPtr]::Zero)
-  Start-Sleep -Milliseconds 40
-}
-function Click($x, $y, $ms = 700) { Mv $x $y; Start-Sleep -Milliseconds 200; [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 80; [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds $ms }
-function RClick($x, $y) { Mv $x $y; Start-Sleep -Milliseconds 200; [W]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 80; [W]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 900 }
+# posted straight to the window: injected mouse input does not land where asked on this runner
+function Msg($m, $wp, $x, $y) { $o = Origin; $lp = (([int]($y - $o.Y) -band 0xffff) -shl 16) -bor ([int]($x - $o.X) -band 0xffff); [W]::PostMessage($script:h, $m, [IntPtr]$wp, [IntPtr]$lp) | Out-Null; Start-Sleep -Milliseconds 60 }
+function Mv($x, $y) { Msg 0x200 0 $x $y }
+function Click($x, $y, $ms = 700) { Msg 0x200 0 $x $y; Msg 0x201 1 $x $y; Msg 0x202 0 $x $y; Start-Sleep -Milliseconds $ms }
+function RClick($x, $y) { Msg 0x200 0 $x $y; Msg 0x204 2 $x $y; Msg 0x205 0 $x $y; Start-Sleep -Milliseconds 900 }
 function Drag($x1, $y1, $x2, $y2) {
-  Mv $x1 $y1; Start-Sleep -Milliseconds 200; [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150
-  1..8 | ForEach-Object { Mv ([int]($x1 + ($x2 - $x1) * $_ / 8)) ([int]($y1 + ($y2 - $y1) * $_ / 8)) }
-  [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 800
+  Msg 0x200 0 $x1 $y1; Msg 0x201 1 $x1 $y1
+  1..8 | ForEach-Object { Msg 0x200 1 ([int]($x1 + ($x2 - $x1) * $_ / 8)) ([int]($y1 + ($y2 - $y1) * $_ / 8)) }
+  Msg 0x202 0 $x2 $y2; Start-Sleep -Milliseconds 800
 }
 function Origin { $o = New-Object W+POINT; [W]::ClientToScreen($script:h, [ref]$o) | Out-Null; return $o }
 function CC($x, $y, $ms = 700) { $o = Origin; Click ($o.X + $x) ($o.Y + $y) $ms }
@@ -57,7 +56,7 @@ function Ferr($i) { $passo = [math]::Min(34, [math]::Max(20, ($script:wd - 130) 
 # the white page on screen: left, top and screen pixels per PDF point (612 wide)
 function Pagina($barra) {
   $o = Origin; $r = New-Object W+RECT; [W]::GetClientRect($script:h, [ref]$r) | Out-Null
-  Mv ($o.X + $r.R - 3) ($o.Y + $r.B - 3); Start-Sleep -Milliseconds 500
+  Start-Sleep -Milliseconds 500
   $bmp = Grab
   function White($x, $y) { $c = $bmp.GetPixel($x, $y); return ($c.R -ge 254 -and $c.G -ge 254 -and $c.B -ge 254) }
   $y = $o.Y + $barra + 45; $l = -1; $rr = -1
@@ -81,13 +80,11 @@ function Abrir($argumentos) {
   $script:wd = $r.R
   Note "h=$($script:h) client at $($o.X),$($o.Y) size $($r.R)x$($r.B)"
 }
-function TestaPonteiro { $r = [W]::SetCursorPos(100, 100); $a1 = [System.Windows.Forms.Cursor]::Position; Mv 300 300; Start-Sleep -Milliseconds 200; $a2 = [System.Windows.Forms.Cursor]::Position; Note "SetCursorPos=$r at $a1; absolute at $a2" }
 function Fechar { if ($script:p -and -not $script:p.HasExited) { Keys '^w' 2000; if (-not $script:p.HasExited) { Note 'still open after Ctrl+W'; Shot "z-still-open-$($script:p.Id)"; Stop-Process -Id $script:p.Id -Force } }; Start-Sleep 1 }
 
 # ---------- PDF
 Abrir "$w\doc.pdf"
 Shot '01-pdf-open'
-TestaPonteiro
 $pg = Pagina 52
 Drag (PX $pg 73) (PY $pg 145) (PX $pg 300) (PY $pg 145)
 RClick (PX $pg 150) (PY $pg 145)
