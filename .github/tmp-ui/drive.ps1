@@ -47,6 +47,8 @@ function Drag($x1, $y1, $x2, $y2) {
 }
 function Origin { $o = New-Object W+POINT; [W]::ClientToScreen($script:h, [ref]$o) | Out-Null; return $o }
 function CC($x, $y, $ms = 700) { $o = Origin; Click ($o.X + $x) ($o.Y + $y) $ms }
+# the i-th tool of a PDF's markup bar
+function Ferr($i) { $passo = [math]::Min(34, [math]::Max(20, ($script:wd - 130) / 20.25)); CC ([int](10 + $passo * $i + $passo / 2)) 73 }
 # the white page on screen: left, top and screen pixels per PDF point (612 wide)
 function Pagina($barra) {
   $o = Origin; $r = New-Object W+RECT; [W]::GetClientRect($script:h, [ref]$r) | Out-Null
@@ -67,9 +69,12 @@ function PY($pg, $y) { [int]($pg.T + $y * $pg.K) }
 function Abrir($argumentos) {
   $script:p = Start-Process "$bin\WacOSPreview.exe" -ArgumentList $argumentos -PassThru
   Start-Sleep 7
-  $script:h = [W]::FindWindow('PreVisualizacaoJanela', [NullString]::Value)
+  $script:p.Refresh(); $script:h = $script:p.MainWindowHandle
   [W]::MoveWindow($script:h, 4, 4, 1016, 720, $true) | Out-Null
   [W]::SetForegroundWindow($script:h) | Out-Null; Start-Sleep 2
+  $o = Origin; $r = New-Object W+RECT; [W]::GetClientRect($script:h, [ref]$r) | Out-Null
+  $script:wd = $r.R
+  Note "h=$($script:h) client at $($o.X),$($o.Y) size $($r.R)x$($r.B)"
 }
 function Fechar { if ($script:p -and -not $script:p.HasExited) { Keys '^w' 2000; if (-not $script:p.HasExited) { Note 'still open after Ctrl+W'; Shot "z-still-open-$($script:p.Id)"; Stop-Process -Id $script:p.Id -Force } }; Start-Sleep 1 }
 
@@ -87,11 +92,11 @@ Shot '03-highlight-and-search'
 Keys '{ESC}'
 Keys '^+a' 1200
 $pg = Pagina 94
-CC 333 73
+Ferr 9
 Drag (PX $pg 68) (PY $pg 176) (PX $pg 490) (PY $pg 196)
-CC 163 73
+Ferr 4
 Drag (PX $pg 300) (PY $pg 500) (PX $pg 470) (PY $pg 570)
-CC 265 73
+Ferr 7
 Click (PX $pg 520) (PY $pg 150) 900
 Keys 'Check this' 500
 Click (PX $pg 560) (PY $pg 420) 900
@@ -131,7 +136,7 @@ Keys '^%6' 2500
 Shot '12-contact-sheet'
 Keys '^%2' 1200
 Keys '^1' 800
-CC 947 26 1200
+CC ($script:wd - 70) 26 1200
 Shot '13-more-menu'
 Keys '{ESC}'
 Keys '^,' 1500
@@ -184,4 +189,5 @@ Start-Sleep 3
 Shot '26-shell-pdf'
 Fechar
 
+if (Test-Path "$w\pv.log") { Get-Content "$w\pv.log" | Select-Object -First 60 | ForEach-Object { Note $_ } }
 Write-Host "::notice title=log::$($log -join '%0A')"

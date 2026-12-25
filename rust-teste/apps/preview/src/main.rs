@@ -1423,6 +1423,7 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_PV_ASK => open_dialog(),
             WM_PV_INFO => {
                 let info = Box::from_raw(l.0 as *mut render::InfoResult);
+                render::dbg(format!("info msg gen={} app={} n={} err={}", info.gen, a().gen, info.sizes.len(), info.error));
                 if info.gen == a().gen {
                     a().error = info.error.clone();
                     a().pages = info.sizes.iter().map(|&(pw, ph)| Page { w: pw, h: ph, ..Default::default() }).collect();
