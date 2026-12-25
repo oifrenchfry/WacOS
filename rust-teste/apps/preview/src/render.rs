@@ -87,6 +87,8 @@ struct Fila {
     jobs: VecDeque<Job>,
     path: String,
     gen: i32,
+    /// conta os `abrir`: a geração sozinha não basta, o mesmo número chega sem arquivo (ao limpar) e depois com ele
+    pedido: u64,
     quit: bool,
 }
 pub struct PageResult {
@@ -110,12 +112,12 @@ fn fila() -> &'static (Mutex<Fila>, Condvar) {
 
 /// outro documento (ou o mesmo, mudado): os pedidos antigos caem
 pub fn abrir(path: String, gen: i32) {
-    dbg(format!("abrir gen={gen} {path}"));
     let (m, cv) = fila();
     let mut f = m.lock().unwrap();
     f.jobs.clear();
     f.path = path;
     f.gen = gen;
+    f.pedido += 1;
     cv.notify_one();
 }
 pub fn sair() {
@@ -142,44 +144,34 @@ pub fn request(page: i32, width: i32, mini: bool) {
     cv.notify_one();
 }
 
-pub fn dbg(t: String) {
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("C:\\wacos-teste\\pv.log") {
-        let _ = writeln!(f, "{t}");
-    }
-}
 pub fn pdf_thread() {
-    dbg("thread start".into());
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
     let Ok(wic) = (unsafe { CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }) else { return };
     let mut doc: Option<PdfDocument> = None;
-    let mut doc_gen = -1;
+    let (mut doc_gen, mut feito) = (-1, 0);
     loop {
-        let (job, path, gen) = {
+        let (job, path, gen, pedido) = {
             let (m, cv) = fila();
             let mut f = m.lock().unwrap();
-            while !(f.quit || !f.jobs.is_empty() || f.gen != doc_gen) {
+            while !(f.quit || !f.jobs.is_empty() || f.pedido != feito) {
                 f = cv.wait(f).unwrap();
             }
             if f.quit {
                 return;
             }
-            let job = if f.gen == doc_gen { f.jobs.pop_front() } else { None };
-            (job, f.path.clone(), f.gen)
+            let job = if f.pedido == feito { f.jobs.pop_front() } else { None };
+            (job, f.path.clone(), f.gen, f.pedido)
         };
-        dbg(format!("wake gen={gen} doc_gen={doc_gen} path={path} job={}", job.is_some()));
-        if gen != doc_gen {
-            doc_gen = gen;
+        if pedido != feito {
+            (feito, doc_gen) = (pedido, gen);
             doc = None;
             if path.is_empty() {
                 continue;
             }
             let mut info = InfoResult { gen, sizes: Vec::new(), error: String::new() };
-            let r = open_pdf(&path);
-            dbg(format!("open_pdf ok={} err={:?}", r.is_ok(), r.as_ref().err()));
-            match r {
+            match open_pdf(&path) {
                 Ok(d) => {
                     let n = d.PageCount().unwrap_or(0);
                     for i in 0..n {
@@ -194,7 +186,6 @@ pub fn pdf_thread() {
                     info.error = tr(if senha { "O PDF tem senha." } else { "Não foi possível abrir o PDF." });
                 }
             }
-            dbg(format!("post info pages={}", info.sizes.len()));
             post_box(WM_PV_INFO, info);
             continue;
         }
