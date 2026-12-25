@@ -108,8 +108,12 @@ Shot '04-markup'
 Keys '^z'; Keys '^z'
 Shot '05-after-two-undos'
 Keys '^y'; Keys '^y'
-Keys '^+a' 800
-Keys '^s' 3000
+Shot '05b-after-redo'
+Ferr 7
+$pg = Pagina 94
+Click (PX $pg 540) (PY $pg 300) 900
+Keys 'saved while typing' 500
+Keys '^s' 4000
 Shot '06-after-save'
 Keys '{ENTER}' 2500
 $py = @'
@@ -176,9 +180,10 @@ Note "rotated file: $(python -c "from PIL import Image; im=Image.open(r'$w\foto.
 Shot '22-rotated-saved'
 $o = Origin
 Drag ($o.X + 400) ($o.Y + 160) ($o.X + 560) ($o.Y + 320)
-Keys '^k' 1500
-Shot '22b-crop'
-Keys '^z' 1200
+Shot '22b-selection'
+Keys '^k' 2000
+Shot '22c-cropped'
+Keys '^z' 1500
 Keys '^+a' 1500
 Shot '23-image-markup-bar'
 Fechar
