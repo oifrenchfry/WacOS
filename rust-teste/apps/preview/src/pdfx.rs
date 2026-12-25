@@ -657,9 +657,38 @@ fn tirar_do_dic(d: &mut Dictionary, fora: &BTreeSet<ObjectId>) {
     d.iter_mut().for_each(|(_, x)| tirar_referencias(x, fora));
 }
 
+/// as anotações da página `i` que podem continuar depois da tarja: as que não encostam em nenhuma (`tarjas` em frações
+/// da vista, de cima para baixo). Só numa página sem giro e com a caixa na origem, onde os números delas seguem valendo;
+/// nas outras, todas viram parte da foto
+pub fn fora_das_tarjas(d: &Document, i: usize, tarjas: &[[f32; 4]]) -> Vec<ObjectId> {
+    let Some(&pid) = paginas(d).get(i) else { return Vec::new() };
+    let ([x0, y0, w, h], 0) = caixa_giro(d, pid) else { return Vec::new() };
+    if x0 != 0.0 || y0 != 0.0 {
+        return Vec::new();
+    }
+    let fora = |id: &ObjectId| {
+        let Ok(a) = d.get_object(*id).and_then(Object::as_dict) else { return false };
+        let Some(r) = a.get(b"Rect").ok().and_then(|o| numeros(d, o)) else { return false };
+        let widget = a.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Widget");
+        let (esq, dir) = (r[0].min(r[2]) / w, r[0].max(r[2]) / w);
+        let (topo, base) = (1.0 - r[1].max(r[3]) / h, 1.0 - r[1].min(r[3]) / h);
+        !widget && tarjas.iter().all(|t| dir < t[0].min(t[2]) || esq > t[0].max(t[2]) || base < t[1].min(t[3]) || topo > t[1].max(t[3]))
+    };
+    anotacoes_da(d, pid).iter().filter_map(|a| a.as_reference().ok()).filter(fora).collect()
+}
+
+/// tira da página `i` as anotações `quais` (para fotografá-la sem as que continuam por cima)
+pub fn esconder_anotacoes(d: &mut Document, i: usize, quais: &[ObjectId]) {
+    let Some(&pid) = paginas(d).get(i) else { return };
+    let ficam: Vec<Object> = anotacoes_da(d, pid).into_iter().filter(|a| !a.as_reference().is_ok_and(|r| quais.contains(&r))).collect();
+    if let Ok(p) = d.get_dictionary_mut(pid) {
+        p.set("Annots", ficam);
+    }
+}
+
 /// troca a página `i` por uma foto dela (`jpeg` já com as tarjas): o texto, as imagens, os campos e as anotações que
-/// estavam debaixo saem do arquivo
-pub fn ocultar(d: &mut Document, i: usize, jpeg: Vec<u8>, w_px: u32, h_px: u32) -> Result<(), Erro> {
+/// estavam debaixo saem do arquivo. As anotações em `ficam` (de `fora_das_tarjas`) continuam
+pub fn ocultar(d: &mut Document, i: usize, jpeg: Vec<u8>, w_px: u32, h_px: u32, ficam: &[ObjectId]) -> Result<(), Erro> {
     achatar(d);
     let (w, h) = tamanho_visto(d, i);
     let pid = *paginas(d).get(i).ok_or("página")?;
@@ -682,6 +711,9 @@ pub fn ocultar(d: &mut Document, i: usize, jpeg: Vec<u8>, w_px: u32, h_px: u32) 
     p.set("MediaBox", reais(&[0.0, 0.0, w, h]));
     p.set("Contents", conteudo);
     p.set("Resources", dictionary! { "XObject" => dictionary! { "Im0" => im } });
+    if !ficam.is_empty() {
+        p.set("Annots", ficam.iter().map(|&id| Object::Reference(id)).collect::<Vec<_>>());
+    }
     // a árvore de estrutura guarda o texto das páginas (ActualText, Alt)
     if let Ok(root) = d.trailer.get(b"Root").and_then(Object::as_reference) {
         if let Ok(c) = d.get_dictionary_mut(root) {
@@ -865,9 +897,17 @@ mod testes {
     #[test]
     fn ocultar_tira_do_arquivo() {
         let mut d = pdf();
-        ocultar(&mut d, 0, vec![0xFF, 0xD8, 0xFF, 0xD9], 10, 15).unwrap();
+        // duas notas: uma fora da tarja (fica) e uma debaixo dela (sai)
+        let pid = paginas(&d)[0];
+        let nota = |d: &mut Document, t: &str, y: i64| d.add_object(dictionary! { "Type" => "Annot", "Subtype" => "Text", "Contents" => Object::string_literal(t), "Rect" => vec![10.into(), y.into(), 30.into(), (y + 20).into()] });
+        let (fica, sai) = (nota(&mut d, "NOTA-FICA", 250), nota(&mut d, "NOTA-SAI", 10));
+        d.get_dictionary_mut(pid).unwrap().set("Annots", vec![Object::Reference(fica), Object::Reference(sai)]);
+        let ficam = fora_das_tarjas(&d, 0, &[[0.0, 0.8, 1.0, 1.0]]);
+        assert_eq!(ficam, vec![fica]);
+        ocultar(&mut d, 0, vec![0xFF, 0xD8, 0xFF, 0xD9], 10, 15, &ficam).unwrap();
         let t = tudo(&bytes(&mut d));
-        assert!(!tem(&t, "SEGREDO-UM") && !tem(&t, "IMG1"));
+        assert!(!tem(&t, "SEGREDO-UM") && !tem(&t, "IMG1") && !tem(&t, "NOTA-SAI"));
+        assert!(tem(&t, "NOTA-FICA"));
         assert!(tem(&t, "PUBLICO-DOIS") && tem(&t, "IMG2"));
     }
 

@@ -393,28 +393,38 @@ pub fn gravar_pdf(destino: &str, senha: Option<&str>, reduzir: bool) -> std::res
         let (ocultas, outras): (Vec<Ann>, Vec<Ann>) = a().anns.clone().into_iter().partition(|an| an.tool == T_REDACT);
         let autor = if a().prefs.autor_nas_notas { a().prefs.autor.clone() } else { String::new() };
         let marcas = marca::para_pdf(&outras);
-        pdfx::anotar(&mut d, &marcas, &autor, &marca::agora_pdf())?;
         let mut paginas_: Vec<usize> = ocultas.iter().map(|an| an.page as usize).collect();
         paginas_.sort_unstable();
         paginas_.dedup();
         if !paginas_.is_empty() {
-            // a página vira uma foto dela, já com as tarjas
+            // a página vira uma foto dela, já com as tarjas; o que estava fora delas continua anotação
+            paginas::achatar(&mut d);
+            let mut sem = d.clone();
+            let mut ficam = Vec::new();
+            for &i in &paginas_ {
+                let (w, h) = a().pages.get(i).map(|p| (p.w.max(1.0), p.h.max(1.0))).unwrap_or((1.0, 1.0));
+                let tarjas: Vec<[f32; 4]> = ocultas.iter().filter(|an| an.page as usize == i && an.pts.len() >= 2).map(|an| [an.pts[0].x / w, an.pts[0].y / h, an.pts[1].x / w, an.pts[1].y / h]).collect();
+                let f = pdfx::fora_das_tarjas(&d, i, &tarjas);
+                pdfx::esconder_anotacoes(&mut sem, i, &f);
+                ficam.push(f);
+            }
             let t = temporario("ocultar.pdf");
-            d.save(&t).map_err(|x| e(&x))?;
+            sem.save(&t).map_err(|x| e(&x))?;
             let fotos = render::desenhar(&t.to_string_lossy(), &paginas_, 220.0);
             let _ = std::fs::remove_file(&t);
             if fotos.len() != paginas_.len() {
                 return Err("desenhar".into());
             }
-            for (i, mut img) in fotos {
+            for ((i, mut img), f) in fotos.into_iter().zip(ficam) {
                 let escala = img.w as f32 / a().pages.get(i).map(|p| p.w).unwrap_or(1.0).max(1.0);
                 for an in ocultas.iter().filter(|an| an.page as usize == i && an.pts.len() >= 2) {
                     marca::tarja(&mut img, an.pts[0], an.pts[1], escala);
                 }
                 let jpeg = codificar(&img, Formato::Jpeg, 0.9, None).ok_or("jpeg")?;
-                pdfx::ocultar(&mut d, i, jpeg, img.w, img.h)?;
+                pdfx::ocultar(&mut d, i, jpeg, img.w, img.h, &f)?;
             }
         }
+        pdfx::anotar(&mut d, &marcas, &autor, &marca::agora_pdf())?;
         if reduzir {
             pdfx::reduzir(&mut d, |jpeg| {
                 let img = sistema::decodificar(jpeg)?;
