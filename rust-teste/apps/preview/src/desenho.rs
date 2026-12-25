@@ -405,7 +405,6 @@ unsafe fn barra(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, dark: bool, w
         } else {
             format!("{} × {}", a().img.w, a().img.h)
         };
-        sub += &format!("   {}%", (zoom() * 100.0).round() as i32);
         if doc::sujo() {
             sub = format!("{}   {sub}", tr("Editado"));
         }
@@ -534,7 +533,12 @@ unsafe fn barra(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, dark: bool, w
     br.SetColor(&c2(dark, col(1.0, 1.0, 1.0, 0.92), col(0.0, 0.0, 0.0, 0.88)));
     txt(rt, br, &name, &a().tf_title, rf(tx, 8.0, bx - 4.0, 28.0), true);
     br.SetColor(&c2(dark, col(1.0, 1.0, 1.0, 0.5), col(0.0, 0.0, 0.0, 0.5)));
-    txt(rt, br, &sub, &a().tf_sub, rf(tx - if a().proxy.right > 0.0 { 18.0 } else { 0.0 }, 29.0, bx - 4.0, 47.0), true);
+    let sx = tx - if a().proxy.right > 0.0 { 18.0 } else { 0.0 };
+    // o zoom só quando cabe inteiro
+    if !empty && bx - 4.0 - sx >= if doc::sujo() { 180.0 } else { 130.0 } {
+        sub += &format!("   {}%", (zoom() * 100.0).round() as i32);
+    }
+    txt(rt, br, &sub, &a().tf_sub, rf(sx, 29.0, bx - 4.0, 47.0), true);
     if unified && a().foto.is_some() {
         // no --foto não há a WacOSWindow.dll: os três botões vão desenhados aqui, onde ela os poria
         for (k, c) in semaforo::pick([col(1.0, 0.373, 0.345, 1.0), col(0.996, 0.737, 0.180, 1.0), col(0.157, 0.784, 0.251, 1.0)], semaforo::Kind::Fill).iter().enumerate() {

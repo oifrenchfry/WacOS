@@ -387,6 +387,11 @@ extern "system" fn caixa_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT
             let _ = PostMessageW(a().hwnd, msg, WPARAM(1), LPARAM(0));
             return LRESULT(0);
         }
+        if m == WM_KEYDOWN && !ed().pedindo_senha && marca::atalho_da_janela(w_.0 as u16) {
+            commit();
+            let _ = PostMessageW(a().hwnd, WM_KEYDOWN, w_, l);
+            return LRESULT(0);
+        }
         if m == WM_CHAR && (w_.0 == 27 || (w_.0 == 13 && !multi)) {
             return LRESULT(0);
         }

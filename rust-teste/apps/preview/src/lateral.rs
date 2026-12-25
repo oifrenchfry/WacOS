@@ -242,7 +242,16 @@ fn miniatura(rt: &ID2D1RenderTarget, i: usize, lado: f32, novas: &mut i32) -> Op
             return None;
         }
         *novas -= 1;
-        let b = comum::util::shell_thumbnail(&p, (lado * sc()) as i32, SIIGBF_RESIZETOFIT).and_then(|(w_, h, px)| make_bitmap(rt, w_, h, &px));
+        let px = (lado * sc()) as i32;
+        // só o ícone do tipo (PSD, ou um Windows sem o leitor de miniaturas): a própria imagem, reduzida
+        let b = comum::util::shell_thumbnail(&p, px, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY)
+            .or_else(|| {
+                let img = sistema::is_image(&p).then(|| std::fs::read(&p).ok()).flatten().and_then(|b| sistema::decodificar(&b))?;
+                let m = imagem::reduzir(&img, px.max(1) as u32);
+                Some((m.w, m.h, m.px))
+            })
+            .or_else(|| comum::util::shell_thumbnail(&p, px, SIIGBF_RESIZETOFIT))
+            .and_then(|(w_, h, px)| make_bitmap(rt, w_, h, &px));
         a().lat.arquivos.insert(p, b.clone());
         return b;
     }
@@ -336,12 +345,12 @@ pub unsafe fn pintar(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, dark: bo
     br.SetColor(&c2(dark, col(0.0, 0.0, 0.0, 0.5), col(0.0, 0.0, 0.0, 0.10)));
     rt.FillRectangle(&rf(xs - 0.5, 0.0, xs, fim), br);
     // o nome do modo (clicar troca)
-    let cab = rf(8.0, TOOLH + 3.0, xs - 8.0, TOOLH + CABECA - 2.0);
+    let cab = rf(8.0, a().tb + 3.0, xs - 8.0, a().tb + CABECA - 2.0);
     a().lat.cabeca = cab;
     br.SetColor(&c2(dark, col(1.0, 1.0, 1.0, 0.6), col(0.0, 0.0, 0.0, 0.55)));
     let nome = if colecao() { cf!(tr("%d imagens"), a().list.len() as i32) } else { tr(NOMES[modo().clamp(0, FOLHA) as usize]) };
     txt(rt, br, &format!("{nome}  ⌄"), &a().tf_thumb, cab, true);
-    let topo = TOOLH + CABECA;
+    let topo = a().tb + CABECA;
     rt.PushAxisAlignedClip(&rf(0.0, topo, xs, fim), D2D1_ANTIALIAS_MODE_ALIASED);
     let mut hits = Vec::new();
     let mut y = topo + 4.0 - a().thumb_scroll;
@@ -438,7 +447,7 @@ fn area(x: f32, y: f32) -> bool {
     if folha() {
         y > a().tb
     } else {
-        visivel() && x < LARGURA && y > TOOLH
+        visivel() && x < LARGURA && y > a().tb
     }
 }
 
@@ -572,7 +581,7 @@ pub fn moveu(x: f32, y: f32) -> bool {
     }
     a().lat.arrastando = true;
     let (vw, vh) = view_size();
-    let dentro = if folha() { y > a().tb && y < a().tb + vh && x > 0.0 && x < vw } else { x >= 0.0 && x < LARGURA && y > TOOLH && y < a().tb + vh };
+    let dentro = if folha() { y > a().tb && y < a().tb + vh && x > 0.0 && x < vw } else { x >= 0.0 && x < LARGURA && y > a().tb && y < a().tb + vh };
     if !dentro {
         let quais = grupo(i);
         cancelar();
@@ -664,7 +673,7 @@ pub fn roda(x: f32, y: f32, d: f32) -> bool {
         return false;
     }
     let (_, vh) = view_size();
-    let max = (a().lat.total - (a().tb + vh - TOOLH - CABECA)).max(0.0);
+    let max = (a().lat.total - (vh - CABECA)).max(0.0);
     comum::liquido::rolar_campo(&mut a().thumb_scroll, -d * 80.0, max, a().hwnd);
     invalidate();
     true

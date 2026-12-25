@@ -267,6 +267,8 @@ struct App {
     drawing: bool,
     tool: i32,
     color: usize,
+    /// o destaque e a nota são amarelos até se escolher uma cor
+    cor_escolhida: bool,
     traco: usize,
     corpo: usize,
     cur: Ann,
@@ -446,7 +448,8 @@ fn layout() -> (Vec<(RectF, usize)>, f32, f32) {
     let tam = |i: usize| (a().pages[i].w * z, a().pages[i].h * z);
     let larg = |l: &[usize]| l.iter().map(|&i| tam(i).0).sum::<f32>() + GAP * (l.len() as f32 - 1.0);
     let tw = linhas.iter().map(|l| larg(l)).fold(0.0, f32::max);
-    let mut y = MARGIN;
+    let margem = if a().apresentando { 0.0 } else { MARGIN };
+    let mut y = margem;
     let mut out = Vec::new();
     for l in &linhas {
         let mut x = (tw - larg(l)) / 2.0;
@@ -459,7 +462,7 @@ fn layout() -> (Vec<(RectF, usize)>, f32, f32) {
         }
         y += alta + GAP;
     }
-    let th = y - GAP + MARGIN;
+    let th = y - GAP + margem;
     // uma página só fica no meio da altura
     let (_, vh) = view_size();
     if (v == 1 || !a().pdf) && th < vh {
@@ -884,6 +887,7 @@ fn botao_da_marcacao(kind: i32, arg: i32) {
         }
         1 => {
             a().color = arg as usize;
+            a().cor_escolhida = true;
             marca::mudar_escolhida(|an| an.col = COLORS[arg as usize]);
         }
         2 => doc::desfazer(),
@@ -981,6 +985,20 @@ fn mouse_apertou(h: HWND, x: f32, y: f32, px: i32, py: i32) {
             SetCapture(h);
         }
         return;
+    }
+    // numa imagem o arrasto escolhe um retângulo (Ctrl+K recorta, Ctrl+C copia)
+    if !a().pdf {
+        if let Some((pg, at)) = page_at(x, y) {
+            a().sel_pg = pg;
+            a().selecao = Some((at, at));
+            a().selecionando_area = true;
+            a().mascara = None;
+            unsafe {
+                SetCapture(h);
+            }
+            invalidate();
+            return;
+        }
     }
     a().drag = true;
     a().drag_at = POINT { x: px, y: py };
@@ -1725,6 +1743,7 @@ fn main() {
         drawing: false,
         tool: T_PEN,
         color: 1,
+        cor_escolhida: false,
         traco: 1,
         corpo: 1,
         cur: Ann::default(),

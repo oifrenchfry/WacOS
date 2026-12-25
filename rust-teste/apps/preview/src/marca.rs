@@ -293,7 +293,7 @@ fn desenho_livre(t: i32) -> bool {
 fn nova_marca(page: i32, tool: i32, pts: Vec<Ponto>) -> Ann {
     let cor = if tool == T_SIGN {
         COLORS[0]
-    } else if matches!(tool, T_HILITE | T_NOTE | T_DEST) && a().color == 0 {
+    } else if matches!(tool, T_HILITE | T_NOTE | T_DEST) && (a().color == 0 || !a().cor_escolhida) {
         COLORS[3]
     } else {
         COLORS[a().color]
@@ -603,6 +603,12 @@ pub fn colar_figura(img: Img) {
 
 // ------------------------------------------------------------------ caixa de texto
 
+/// Ctrl+S, Ctrl+P, Ctrl+W e Ctrl+Shift+A valem mesmo digitando: a caixa grava e a janela faz o resto
+pub fn atalho_da_janela(k: u16) -> bool {
+    let (ctrl, shift, alt) = (app2d::key_down(VK_CONTROL.0), app2d::key_down(VK_SHIFT.0), app2d::key_down(VK_MENU.0));
+    ctrl && !alt && (matches!(k, 0x53 | 0x50 | 0x57) || shift && k == 0x41)
+}
+
 extern "system" fn text_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if m == WM_KEYDOWN && (w_.0 as u16 == VK_RETURN.0 && !app2d::key_down(VK_SHIFT.0) || w_.0 as u16 == VK_ESCAPE.0) {
@@ -610,6 +616,11 @@ extern "system" fn text_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT 
                 a().texto_cancelado = true;
             }
             commit_text();
+            return LRESULT(0);
+        }
+        if m == WM_KEYDOWN && atalho_da_janela(w_.0 as u16) {
+            commit_text();
+            let _ = PostMessageW(a().hwnd, WM_KEYDOWN, w_, l);
             return LRESULT(0);
         }
         if m == WM_CHAR && (w_.0 == 13 && !app2d::key_down(VK_SHIFT.0) || w_.0 == 27) {
