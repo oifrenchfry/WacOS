@@ -68,7 +68,10 @@ function HideConsoles { foreach ($h in [W]::Consoles()) { [W]::ShowWindow($h, 6)
 HideConsoles
 Start-Process "$dest\bin\WacOSShell.exe" -WorkingDirectory "$dest\bin"
 Start-Sleep 60
-HideConsoles; Start-Sleep 25
+HideConsoles
+# the runner's own "temporary paging file" box stays out of the way
+function CloseBoxes { Get-Process rundll32, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+CloseBoxes; Start-Sleep 25; CloseBoxes; Start-Sleep 2
 Note "shell running: $([bool](Get-Process WacOSShell -ErrorAction SilentlyContinue))"
 Note "windows:%0A$(([W]::Windows() | Where-Object { $_ -match '^(Shell|Sequoia|WacOS|Bar)' }) -join '%0A')"
 [W]::SetCursorPos(500, 400) | Out-Null
@@ -114,6 +117,9 @@ if ($f) { [W]::ShowWindow($f.MainWindowHandle, 3) | Out-Null; Start-Sleep 12; Sh
 [W]::SetCursorPos(500, 400) | Out-Null
 Shot '8-desktop-again'
 # Launchpad (second Dock icon): search for Paint and open it
+CloseBoxes
+$dock = [W]::Windows() | Where-Object { $_ -like 'ShellDockFundo *' } | Select-Object -First 1
+Note "dock before Launchpad: $dock"
 if ($dock) {
   $p = $dock -split ' '
   Click ([int]$p[1] + 79) ([int](([int]$p[2] + [int]$p[4]) / 2)) 6000
