@@ -2238,6 +2238,8 @@ pub fn nome_na_mesa(path: &str, fname: &str) -> String {
                         NOMES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(caminho, n);
                     }
                 }
+                // a pasta não mudou, mas os nomes chegaram: sem isto a mesa ficava com o nome do arquivo (".lnk")
+                PASTAS_VISTAS.store(0, Ordering::Relaxed);
                 post_ctl(WM_MS_CHANGED);
             });
         }
@@ -2384,6 +2386,8 @@ fn reload() {
             std::thread::spawn(|| {
                 ler_discos();
                 LENDO.store(false, Ordering::SeqCst);
+                // a pasta não mudou, mas a lista sim: a mesa tem de se refazer
+                PASTAS_VISTAS.store(0, Ordering::Relaxed);
                 post_ctl(WM_MS_CHANGED);
             });
         }
