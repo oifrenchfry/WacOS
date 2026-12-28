@@ -1,0 +1,23 @@
+# TEMPORARY: why the calculator test fails.
+name: tmp-ui
+
+on:
+  push:
+    branches: [claude/project-thread-7c4wur]
+
+jobs:
+  calc:
+    runs-on: windows-2022
+    env:
+      WACOS_EDICAO_UNICA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        working-directory: rust-teste
+        run: |
+          cargo test -p wacos-calculadora 2>&1 | Tee-Object -FilePath t.log
+          $l = Get-Content t.log
+          $i = ($l | Select-String -Pattern 'panicked at' | Select-Object -First 1).LineNumber
+          if ($i) { Write-Output "::notice::$($l[($i-1)..($i+6)] -join '%0A')" }
+          Write-Output "::notice::$(($l | Select-String '^test ') -join '%0A')"
+          exit 0
