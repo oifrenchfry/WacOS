@@ -364,10 +364,9 @@ fn copiar(cortar: bool) {
         return;
     }
     if a().pdf {
-        match (a().selecao, a().pages.get(a().sel_pg.max(0) as usize)) {
-            (Some((p0, p1)), Some(pg)) if !pg.px.is_empty() => {
-                let k = pg.pw as f32 / pg.w.max(1.0);
-                let inteira = imagem::Img { w: pg.pw, h: pg.ph, px: pg.px.clone() };
+        let i = a().sel_pg.max(0) as usize;
+        match (a().selecao, a().pages.get(i).map(|p| p.pw as f32 / p.w.max(1.0)), doc::pagina_marcada(i)) {
+            (Some((p0, p1)), Some(k), Some(inteira)) => {
                 let r = imagem::recortar(&inteira, (p0.x.min(p1.x) * k) as i32, (p0.y.min(p1.y) * k) as i32, (p0.x.max(p1.x) * k) as i32, (p0.y.max(p1.y) * k) as i32);
                 if r.is_some_and(|r| sistema::copiar_imagem(&r)) {
                     aviso_copiado();
@@ -561,7 +560,9 @@ pub fn ocr_max_scroll() -> f32 {
 
 /// a página atual inteira para a área de transferência
 pub fn copiar_pagina() {
-    let img = if a().pdf { pagina_pixels().map(|(px, w, h)| imagem::Img { w, h, px }) } else { doc::achatar() };
+    // como se vê: com a marcação ainda não salva
+    marca::commit_text();
+    let img = if a().pdf { doc::pagina_marcada(current_page()) } else { doc::achatar() };
     if img.is_some_and(|i| sistema::copiar_imagem(&i)) {
         aviso_copiado();
     }

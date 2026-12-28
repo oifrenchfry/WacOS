@@ -49,12 +49,13 @@ impl Sky {
         self != Self::Unknown && !(self == Self::Clear && day)
     }
 
-    /// intervalo entre os quadros do céu animado (ms). Chuva e neve cruzam o widget depressa; a foto, as estrelas e a
-    /// névoa andam poucos pixels por segundo, e 10 quadros por segundo mostram o mesmo movimento com menos CPU
+    /// Time between frames, by how fast the sky moves: the photo drifts at most 2 dip/s and the fog 11 dip/s (soft
+    /// blobs), so more frames would not be visible. Rain, snow and lightning keep 25 per second.
     pub fn frame_ms(self) -> u32 {
         match self {
+            Self::Clear | Self::Clouds(_) | Self::Unknown => 200,
+            Self::Fog => 100,
             Self::Rain(_) | Self::Snow(_) | Self::Storm => 40,
-            _ => 100,
         }
     }
 
@@ -309,12 +310,19 @@ mod tests {
     }
 
     #[test]
-    fn only_falling_weather_needs_the_full_frame_rate() {
-        for sky in [Sky::Rain(1), Sky::Snow(2), Sky::Storm] {
-            assert_eq!(sky.frame_ms(), 40);
+    fn slow_skies_use_fewer_frames() {
+        for code in [0, 1, 2, 3] {
+            let sky = Sky::from_code(code);
+            assert_eq!(sky.frame_ms(), 200);
+            // the photo in the medium widget (356 x 170) must move less than half a dip per frame
+            let (_, _, travel) = sky.photo(false).unwrap();
+            let scale = (1440.0_f32 / 356.0).min(1024.0 / 170.0) / (1.0 + travel * 2.2);
+            let sway = ((1440.0 - 356.0 * scale) * 0.5).min(1440.0 * travel) / scale;
+            assert!(sway * 0.039 * 0.2 < 0.5);
         }
-        for sky in [Sky::Clear, Sky::Clouds(3), Sky::Fog] {
-            assert_eq!(sky.frame_ms(), 100);
+        assert_eq!(Sky::Fog.frame_ms(), 100);
+        for sky in [Sky::Rain(2), Sky::Snow(1), Sky::Storm] {
+            assert_eq!(sky.frame_ms(), 40);
         }
     }
 

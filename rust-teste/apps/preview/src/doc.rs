@@ -720,8 +720,20 @@ pub fn achatar() -> Option<Img> {
     if img.vazia() {
         return None;
     }
-    if a().anns.is_empty() {
-        return Some((*img).clone());
+    com_marcas(&img, 0, 1.0)
+}
+
+/// a página `i` do PDF como está desenhada, com a marcação ainda não salva por cima
+pub fn pagina_marcada(i: usize) -> Option<Img> {
+    let p = a().pages.get(i).filter(|p| !p.px.is_empty())?;
+    let (img, z) = (Img { w: p.pw, h: p.ph, px: p.px.clone() }, p.pw as f32 / p.w.max(1.0));
+    com_marcas(&img, i as i32, z)
+}
+
+/// `img` com as marcas da página desenhadas, a `z` pixels por unidade da página
+fn com_marcas(img: &Img, pagina: i32, z: f32) -> Option<Img> {
+    if !a().anns.iter().any(|x| x.page == pagina) {
+        return Some(img.clone());
     }
     let r = (|| -> Result<Img> {
         unsafe {
@@ -734,8 +746,8 @@ pub fn achatar() -> Option<Img> {
             rt.BeginDraw();
             rt.Clear(Some(&col(0.0, 0.0, 0.0, 0.0)));
             rt.DrawBitmap(&fundo, Some(&area), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
-            for an in a().anns.clone().iter().filter(|x| x.tool != T_REDACT) {
-                marca::desenhar(&rt, an, area, 1.0, true);
+            for an in a().anns.clone().iter().filter(|x| x.page == pagina && x.tool != T_REDACT) {
+                marca::desenhar(&rt, an, area, z, true);
             }
             rt.EndDraw(None, None)?;
             let mut px = vec![0u8; img.px.len()];
@@ -746,8 +758,8 @@ pub fn achatar() -> Option<Img> {
     match r {
         Ok(mut o) => {
             // as tarjas vão direto nos pixels: nada fica por baixo
-            for an in a().anns.iter().filter(|x| x.tool == T_REDACT && x.pts.len() >= 2) {
-                marca::tarja(&mut o, an.pts[0], an.pts[1], 1.0);
+            for an in a().anns.iter().filter(|x| x.page == pagina && x.tool == T_REDACT && x.pts.len() >= 2) {
+                marca::tarja(&mut o, an.pts[0], an.pts[1], z);
             }
             Some(o)
         }
