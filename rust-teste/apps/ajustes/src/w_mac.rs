@@ -414,8 +414,7 @@ pub fn tela_bloqueada() -> Page {
     } else {
         topo.push(tela_off("Desligar a tela quando inativo", false));
     }
-    let nem_sempre = comum::idioma::tr_pick("Nem sempre", "Not always");
-    topo.push(popup("Exigir senha depois que o protetor de tela começar ou a tela desligar", &["Imediatamente", "Nunca", &nem_sempre], exige_senha, |i| {
+    topo.push(popup("Exigir senha depois que o protetor de tela começar ou a tela desligar", &["Imediatamente", "Nunca", "Nem sempre"], exige_senha, |i| {
         if i == NEM_SEMPRE {
             rebuild(); // é só o estado atual, não uma escolha
             return;

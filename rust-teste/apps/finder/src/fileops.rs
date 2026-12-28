@@ -479,6 +479,10 @@ pub unsafe fn on_fileop_msg(dono: HWND, w: WPARAM, l: LPARAM) {
         }
         return;
     }
+    if w.0 == crate::conflito::FIM_DO_WINDOWS {
+        crate::pasta::reload();
+        return;
+    }
     if l.0 == 0 {
         return;
     }
