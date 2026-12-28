@@ -35,7 +35,8 @@ an official WacOS release, and it publishes no downloads.
 - Safari: vertical tabs and dark mode for websites.
 - Terminal tabs, split pane and profiles.
 - Find, replace and print in TextEdit.
-- Preview: text search in PDFs and images, page editing, forms and password-protected PDFs.
+- Preview: text search, page editing, forms, passwords, markup and redaction, background removal, color and size
+  adjustments, undo and earlier versions, bookmarks, slideshow and PSD files.
 - QuickTime trimming and recording, Photo Booth effects and locked notes.
 
 **Fixes**

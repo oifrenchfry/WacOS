@@ -3,6 +3,7 @@
 //! digitalizado e para fotos. O pedido mais novo é lido primeiro (a página que está na tela).
 
 use super::*;
+use render::{open_pdf, render_page};
 use std::sync::atomic::AtomicI32;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use texto::Palavra;

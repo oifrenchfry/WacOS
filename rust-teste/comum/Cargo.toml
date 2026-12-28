@@ -17,6 +17,7 @@ version = "0.58"
 [dependencies.windows]
 version = "0.58"
 features = [
+    "AI_MachineLearning",
     "implement",
     "Data_Pdf",
     "Data_Xml_Dom",

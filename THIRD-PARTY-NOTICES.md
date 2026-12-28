@@ -91,3 +91,12 @@ WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEM
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+## U-2-Net (Preview's Remove Background and Copy Subject)
+
+`rust-teste/apps/preview/modelo/u2netp.onnx` (4.6 MB, built into `WacOSPreview.exe`) is the small U-2-Net model from
+[xuebinqin/U-2-Net](https://github.com/xuebinqin/U-2-Net) (Qin et al., "U²-Net: Going Deeper with Nested U-Structure
+for Salient Object Detection", 2020), in the ONNX export published by
+[danielgatis/rembg](https://github.com/danielgatis/rembg/releases/tag/v0.0.0) (md5 `8e83ca70e441ab06c318d82300c84806`,
+unchanged). It runs on the PC with Windows ML; no picture leaves the computer. License: Apache License 2.0, copied in
+`rust-teste/apps/preview/modelo/LICENSE`.
